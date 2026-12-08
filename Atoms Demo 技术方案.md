@@ -1,6 +1,6 @@
 # Atoms Demo 技术方案
 
-本方案面向面试挑战，采用 **Next.js App Router + TypeScript LangGraph + Monaco Editor + 隔离网页预览**。Next.js 提供工作台和 API，LangGraph 用一个 Agent 编排生成、验证和限次修复。首版生成 HTML、CSS 和 JavaScript，工作台后续可接入 React + Vite 项目模板。范围和现场演示目标见前一份文档。 [面试挑战拆解](./Atoms%20Demo%20面试挑战拆解.md)
+本方案面向面试挑战，采用 **Next.js App Router + TypeScript LangGraph + PostgreSQL（含 pgvector）+ Monaco Editor + 隔离网页预览**。Next.js 提供工作台和 API，LangGraph 用一个 Agent 编排生成、验证和限次修复。首版生成 HTML、CSS 和 JavaScript，工作台后续可接入 React + Vite 项目模板。范围和现场演示目标见前一份文档。 [面试挑战拆解](./Atoms%20Demo%20面试挑战拆解.md)
 
 ## 1. Atoms 能力与方案选型
 
@@ -17,12 +17,14 @@ Atoms 的公开资料可以确认交互行为，本地 `1.md` 补充了一次 De
 
 ## 2. 总体架构
 
-以单用户演示、单项目同一时刻只运行一个变更任务为初始约束。仓库用一套 TypeScript，启动时运行 Next.js 工作台、执行任务的 Node.js worker 和独立的预览服务。工作台通过持久化任务记录与 worker 协作。单机使用本地 SQLite 存元数据、版本、草稿和事件，预览产物存本地目录。示例部署目标是一台能运行 Chromium 且带持久磁盘的主机。
+以单用户演示、单项目同一时刻只运行一个变更任务为初始约束。仓库用一套 TypeScript，启动时运行 Next.js 工作台、执行任务的 Node.js worker 和独立的预览服务。Next.js 和 worker 通过 `DATABASE_URL` 连接同一个 PostgreSQL 数据库，保存项目元数据、版本、草稿、任务和事件。预览产物存本地持久目录，部署主机还需能运行 Chromium。
+
+数据库初始化时启用 pgvector 扩展，为后续语义检索提供向量字段和相似度查询。首版上下文直接读取基线文件、变更摘要和用户选区。等模板或项目资料增多、确实需要按语义查找时，再将资料片段转换为向量，按项目和来源版本筛选后检索。 [pgvector](https://github.com/pgvector/pgvector)
 
 ```mermaid
 flowchart LR
     Browser[浏览器工作台] --> Next[Next.js API]
-    Next --> DB[(SQLite 项目与任务)]
+    Next --> DB[(PostgreSQL 项目与任务)]
     Worker[Node.js Worker] --> DB
     Worker --> Graph[LangGraph 单 Agent]
     Graph --> Model[模型 API]
@@ -96,7 +98,7 @@ Monaco 作为 Next.js 客户端组件动态加载。文件树按项目文件路�
 | 表或记录 | 关键字段 | 用途 |
 | --- | --- | --- |
 | `projects` | `id`、`head_version_id` | 当前工作版本。增加独立发布时引入 `published_version_id`。 |
-| `versions` | `id`、`project_id`、`parent_id`、`source_run_id`、`source_files`、`artifact_id`、`summary` | 保存不可变文件快照、变更关系及预览。小项目的文件集合可直接存为 JSON。 |
+| `versions` | `id`、`project_id`、`parent_id`、`source_run_id`、`source_files`、`artifact_id`、`summary` | 保存不可变文件快照、变更关系及预览。小项目的文件集合用 PostgreSQL 的 `jsonb` 保存。 |
 | `drafts` | `project_id`、`base_version_id`、`revision`、`changed_files`、`updated_at` | 保存尚未应用的手工修改。单用户方案中每项目一份，持久化时用 `revision` 检查跨标签冲突。 |
 | `runs` | `id`、`project_id`、`base_version_id`、`request_id`、`kind`、`request_payload`、`status`、`error_code`、`result_version_id` | 保存用户请求及运行结果。`kind` 区分 Agent 和代码编辑应用。`project_id + request_id` 去重。 |
 | `run_events` | `run_id`、`seq`、`type`、`payload`、`created_at` | 记录执行进度。以 `run_id + seq` 排序与去重，支持断线回放。 |
@@ -119,7 +121,7 @@ Monaco 作为 Next.js 客户端组件动态加载。文件树按项目文件路�
 
 ## 7. 一致性、失败恢复与验收
 
-- **并发。** 每个项目只允许一个 `queued` 或 `running` 任务，可以用 SQLite 部分唯一索引约束。提交前比较 `baseVersionId` 与当前版本，首版用空基线的等值语义。版本写入、当前版本更新、任务结束与终止事件共享事务。每个任务最多生成一条版本记录。应用持久化草稿成功后，只清除 `revision` 与提交时一致的草稿。
+- **并发。** 在 PostgreSQL 为 `runs(project_id)` 建立部分唯一索引，只覆盖状态为 `queued` 或 `running` 的记录。worker 用短事务把任务从 `queued` 更新为 `running`，再调用模型。提交版本时在事务内锁住项目行，用 `IS NOT DISTINCT FROM` 比较当前版本与 `baseVersionId`，支持空项目的首次提交。版本写入、当前版本更新、任务结束与终止事件共享事务。每个任务最多生成一条版本记录。应用持久化草稿成功后，只清除 `revision` 与提交时一致的草稿。 [PostgreSQL 部分索引](https://www.postgresql.org/docs/current/indexes-partial.html)
 - **重启和重跑。** 单机单 worker 启动时，将上一进程遗留的 `running` 任务结束为可重试失败，继续领取 `queued` 任务。用户重试使用新请求 ID，从当前版本重新开始。多 worker 演进时，为领取任务增加租约和提交校验，避免失去租约的执行者写入版本。
 - **数据库与预览产物。** 先完整写入产物并完成验证，再将产物引用随版本事务提交。提交失败时保留已有成功版本，清理过期且未被任务或版本引用的候选产物。版本引用的产物由保留策略管理。
 - **超时与诊断。** 模型调用、验证和任务分别配置上限。出现超时、解析失败或预览异常时，返回当前阶段、错误类别和可重试状态。第一版无可用版本时展示空态与重试入口。
@@ -131,7 +133,7 @@ Monaco 作为 Next.js 客户端组件动态加载。文件树按项目文件路�
 | 验证失败与恢复 | 提交含语法错误的草稿。运行记录显示诊断，草稿仍可编辑，旧版仍可操作。修好后重试，只增加一条成功版本。 |
 | 请求去重与续订阅 | 重发相同 `requestId`，返回同一个 `runId`。断开 SSE 后重新连接，事件顺序与最终版本可恢复。 |
 | 基线冲突 | 在两个标签打开同一版本。第一个应用修改成功，第二个用旧基线提交后收到冲突，当前版本仍指向第一个提交。 |
-| 从零启动和通用性 | 按 README 启动三个服务。另建一个预算计算器，输入固定金额得到可核对的结果。 |
+| 从零启动和通用性 | 按 README 启动 PostgreSQL，执行数据库迁移并确认 `pg_extension` 中存在 `vector`。启动三个应用进程，另建一个预算计算器，输入固定金额得到可核对的结果。 |
 
 记录首个进度事件耗时、首个可运行版本耗时、首次验证通过率、修复通过率和单任务模型用量。用看板和预算计算器的固定提示重复测试，在有数据后再决定是否引入更复杂的编排和构建能力。
 
@@ -145,4 +147,4 @@ Monaco 作为 Next.js 客户端组件动态加载。文件树按项目文件路�
 | P1 | Diff、草稿持久化、版本查看、代码选区加入聊天 | 刷新后能继续编辑草稿，回看前一版并比较差异，能将选中的代码作为续改上下文。 |
 | P2 | 元素点选、Theme、ZIP 导出、公开发布或 React 模板 | 按演示时间选一项做完整。代码编辑走通后，元素点选是最直接呼应 Atoms Editor 体验的扩展。 |
 
-项目可按 `app/`、`components/workspace/`、`src/agent/`、`src/projects/`、`src/preview/` 和 `scripts/` 组织。README 提供模型凭证变量、本地运行步骤、生成模板的限制、演示输入与故障测试步骤。该方案是设计稿，接口、SDK 接入和运行时行为待实现后按上表验收。 [Next.js Route Handlers](https://nextjs.org/docs/app/getting-started/route-handlers) · [LangGraph JavaScript 文档](https://docs.langchain.com/oss/javascript/langgraph/overview) · [Monaco Editor](https://microsoft.github.io/monaco-editor/)
+项目可按 `app/`、`components/workspace/`、`src/agent/`、`src/projects/`、`src/preview/` 和 `scripts/` 组织。README 提供模型凭证和 `DATABASE_URL` 的配置方式、本地运行步骤、数据库迁移命令、生成模板的限制、演示输入与故障测试步骤。本地用支持 pgvector 的 PostgreSQL 实例，初始化时执行 `CREATE EXTENSION IF NOT EXISTS vector`。该方案是设计稿，接口、SDK 接入和运行时行为待实现后按上表验收。 [Next.js Route Handlers](https://nextjs.org/docs/app/getting-started/route-handlers) · [LangGraph JavaScript 文档](https://docs.langchain.com/oss/javascript/langgraph/overview) · [Monaco Editor](https://microsoft.github.io/monaco-editor/)
