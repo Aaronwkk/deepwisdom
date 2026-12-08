@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ProjectFiles } from "./project-files";
+import { EventList, RunDetails } from "./run-details";
+import { isWritablePath } from "../projects/paths";
 import type { ProjectView } from "../projects/repository";
 import type { RunEvent, RunView } from "../runs/contracts";
+import type { SourceFile } from "../core/contracts";
 
-type TemplateOption = { id: string; name: string; description: string };
 type ProjectSummary = { id: string; name: string };
 
 async function readResponse<T>(response: Response): Promise<T> {
@@ -16,18 +19,33 @@ async function readResponse<T>(response: Response): Promise<T> {
 
 export function Studio({ projectId }: { projectId?: string }) {
   const router = useRouter();
-  const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<ProjectView | null>(null);
   const [name, setName] = useState("");
-  const [templateId, setTemplateId] = useState("static-web");
   const [tab, setTab] = useState<"preview" | "code">("preview");
-  const [filePath, setFilePath] = useState("index.html");
+  const [codeOpened, setCodeOpened] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [runs, setRuns] = useState<RunView[]>([]);
   const [request, setRequest] = useState("");
   const [events, setEvents] = useState<RunEvent[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [chatWidth, setChatWidth] = useState(380);
+  const [chatVisible, setChatVisible] = useState(true);
+  const [editFiles, setEditFiles] = useState<SourceFile[]>([]);
+  const [draftRevision, setDraftRevision] = useState(0);
+  const [draftNotice, setDraftNotice] = useState("");
+  const [selecting, setSelecting] = useState(false);
+  const [selection, setSelection] = useState<{
+    versionId: string;
+    elementId: string;
+    text: string;
+  } | null>(null);
+  const previewFrame = useRef<HTMLIFrameElement>(null);
+  const dirty = project
+    ? JSON.stringify(editFiles) !==
+      JSON.stringify(project.draft?.files ?? project.files)
+    : false;
   const activeRun = runs.find(
     (run) => run.status === "queued" || run.status === "running",
   );
@@ -47,19 +65,25 @@ export function Studio({ projectId }: { projectId?: string }) {
       readResponse<ProjectView>,
     );
     setProject(current);
+    setEditFiles(current.draft?.files ?? current.files);
+    setDraftRevision(current.draft?.revision ?? 0);
+    setDraftNotice("");
+    setSelection(null);
+    setSelecting(false);
   }, [projectId]);
 
   useEffect(() => {
     let active = true;
-    Promise.all([
-      fetch("/api/templates").then(readResponse<TemplateOption[]>),
-      fetch("/api/projects").then(readResponse<ProjectSummary[]>),
-    ])
-      .then(([options, recent]) => {
-        if (!active) return;
-        setTemplates(options);
-        setProjects(recent);
-        if (options.length) setTemplateId(options[0].id);
+    fetch("/api/session")
+      .then(readResponse<{ isAdmin: boolean }>)
+      .then((session) => {
+        if (active) setIsAdmin(session.isAdmin);
+      })
+      .catch(() => {});
+    fetch("/api/projects")
+      .then(readResponse<ProjectSummary[]>)
+      .then((recent) => {
+        if (active) setProjects(recent);
       })
       .catch((reason: Error) => {
         if (active) setError(reason.message);
@@ -73,6 +97,46 @@ export function Studio({ projectId }: { projectId?: string }) {
     loadProject().catch((reason: Error) => setError(reason.message));
     loadRuns().catch((reason: Error) => setError(reason.message));
   }, [loadProject, loadRuns]);
+
+  useEffect(() => {
+    if (!project) return;
+    const sessionId = new URL(project.previewUrl).pathname.split("/")[4];
+    function receive(event: MessageEvent) {
+      if (
+        event.source !== previewFrame.current?.contentWindow ||
+        event.origin !== "null" ||
+        event.data?.sessionId !== sessionId ||
+        event.data?.type !== "atoms:element-selected"
+      )
+        return;
+      const { elementId, text } = event.data;
+      if (
+        typeof elementId !== "string" ||
+        !/^[a-zA-Z0-9_-]{1,100}$/.test(elementId) ||
+        typeof text !== "string" ||
+        text.length > 3000
+      )
+        return;
+      setSelection({ versionId: project!.headVersionId, elementId, text });
+      setSelecting(false);
+    }
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, [project]);
+
+  function toggleSelection() {
+    if (!project) return;
+    const enabled = !selecting;
+    setSelecting(enabled);
+    previewFrame.current?.contentWindow?.postMessage(
+      {
+        type: "atoms:selection-mode",
+        sessionId: new URL(project.previewUrl).pathname.split("/")[4],
+        enabled,
+      },
+      "*",
+    );
+  }
 
   useEffect(() => {
     if (!activeRun) return;
@@ -95,6 +159,12 @@ export function Studio({ projectId }: { projectId?: string }) {
       }
     }
     for (const type of [
+      "handoff_completed",
+      "plan_ready",
+      "plan_updated",
+      "tool_started",
+      "tool_completed",
+      "tool_failed",
       "queued",
       "stage_started",
       "stage_completed",
@@ -110,6 +180,10 @@ export function Studio({ projectId }: { projectId?: string }) {
   async function submitRequest(event: React.FormEvent) {
     event.preventDefault();
     if (!project) return;
+    if (dirty || draftRevision) {
+      setError("请先应用或丢弃手工草稿。");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -121,12 +195,87 @@ export function Studio({ projectId }: { projectId?: string }) {
           requestId: crypto.randomUUID(),
           baseVersionId: project.headVersionId,
           request,
+          ...(selection ? { selection } : {}),
         }),
       }).then(readResponse<{ runId: string }>);
       setRequest("");
       await loadRuns();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "提交失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveCurrentDraft(): Promise<number> {
+    if (!project) throw new Error("项目尚未打开。");
+    const saved = await fetch(`/api/projects/${project.id}/draft`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseVersionId: project.headVersionId,
+        revision: draftRevision,
+        files: editFiles,
+      }),
+    }).then(readResponse<{ revision: number }>);
+    setDraftRevision(saved.revision);
+    setProject({
+      ...project,
+      draft: {
+        baseVersionId: project.headVersionId,
+        revision: saved.revision,
+        files: editFiles,
+      },
+    });
+    setDraftNotice("草稿已保存");
+    return saved.revision;
+  }
+
+  async function applyDraft() {
+    if (!project) return;
+    setBusy(true);
+    setError("");
+    setDraftNotice("");
+    try {
+      const revision =
+        dirty || !draftRevision ? await saveCurrentDraft() : draftRevision;
+      await fetch(`/api/projects/${project.id}/runs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "edit",
+          requestId: crypto.randomUUID(),
+          baseVersionId: project.headVersionId,
+          files: editFiles,
+          draftRevision: revision,
+        }),
+      }).then(readResponse<{ runId: string }>);
+      await loadRuns();
+      setDraftNotice("正在验证，成功后更新预览");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "应用失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function discardChanges() {
+    if (!project) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (draftRevision)
+        await fetch(`/api/projects/${project.id}/draft`, {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ revision: draftRevision }),
+        }).then(readResponse);
+      setEditFiles(project.files);
+      setDraftRevision(0);
+      setProject({ ...project, draft: null });
+      setDraftNotice("已丢弃草稿");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "操作失败。");
     } finally {
       setBusy(false);
     }
@@ -140,7 +289,7 @@ export function Studio({ projectId }: { projectId?: string }) {
       const { projectId: createdId } = await fetch("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), templateId }),
+        body: JSON.stringify({ request: name.trim() }),
       }).then(readResponse<{ projectId: string }>);
       router.push(`/projects/${createdId}`);
     } catch (reason) {
@@ -151,7 +300,7 @@ export function Studio({ projectId }: { projectId?: string }) {
   }
 
   return (
-    <div className="studio">
+    <div className={projectId ? "studio is-editor" : "studio"}>
       <aside className="sidebar">
         <a className="brand" href="/">
           <span className="brand-mark">a</span>atoms
@@ -161,6 +310,11 @@ export function Studio({ projectId }: { projectId?: string }) {
           <span>＋</span> 创建项目
         </a>
         <p className="nav-label">工作空间</p>
+        {isAdmin && (
+          <a className="project-link" href="/admin">
+            管理 Skills 与模板
+          </a>
+        )}
         <nav aria-label="最近项目">
           {projects.map((item) => (
             <a
@@ -189,10 +343,27 @@ export function Studio({ projectId }: { projectId?: string }) {
       <main className="main">
         <header className="topbar">
           <span>
+            {projectId && (
+              <a className="back-home" href="/" aria-label="返回项目列表">
+                ‹
+              </a>
+            )}
             {project?.name ?? "工作空间"}
             <span className="breadcrumb"> / {project ? "编辑器" : "概览"}</span>
           </span>
-          <span className="workspace-label">Atoms Studio</span>
+          {projectId ? (
+            <div className="workspace-actions">
+              <button
+                className="subtle"
+                onClick={() => setChatVisible(!chatVisible)}
+              >
+                {chatVisible ? "收起对话" : "展开对话"}
+              </button>
+              {isAdmin && <a href="/admin">管理</a>}
+            </div>
+          ) : (
+            <span className="workspace-label">Atoms Studio</span>
+          )}
         </header>
         {error && (
           <div className="error-banner" role="alert">
@@ -204,54 +375,26 @@ export function Studio({ projectId }: { projectId?: string }) {
           <section className="welcome">
             <p className="eyebrow">A SPACE FOR YOUR NEXT IDEA</p>
             <h1>给想法，一个开始。</h1>
-            <p className="welcome-copy">选一个起点，构建属于你的应用。</p>
+            <p className="welcome-copy">
+              描述你的需求，让 Agent 帮你完成开发与验证。
+            </p>
             <form className="create-card" onSubmit={create}>
-              <label htmlFor="project-name">项目名称</label>
-              <input
-                id="project-name"
-                autoComplete="off"
-                placeholder="例如 我的求职看板"
+              <label htmlFor="project-request">你想构建什么？</label>
+              <textarea
+                id="project-request"
+                placeholder="描述你想做的应用、页面或功能…"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                maxLength={100}
+                maxLength={12000}
                 required
               />
               <div className="create-footer">
-                <label className="template-select">
-                  <span>模板</span>
-                  <select
-                    aria-label="项目模板"
-                    value={templateId}
-                    onChange={(event) => setTemplateId(event.target.value)}
-                  >
-                    {templates.map((template) => (
-                      <option key={template.id} value={template.id}>
-                        {template.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  className="primary"
-                  disabled={busy || !templates.length || !name.trim()}
-                >
-                  {busy ? "正在创建…" : "创建项目"} <span>↗</span>
+                <span className="build-mode">Build · Agent 协作开发</span>
+                <button className="primary" disabled={busy || !name.trim()}>
+                  {busy ? "正在开始…" : "开始构建"} <span>↗</span>
                 </button>
               </div>
             </form>
-            <div className="template-info">
-              <span className="template-glyph">◫</span>
-              <div>
-                <h2>
-                  {templates.find((template) => template.id === templateId)
-                    ?.name ?? "项目模板"}
-                </h2>
-                <p>
-                  {templates.find((template) => template.id === templateId)
-                    ?.description ?? "从模板开始，逐步完善你的应用。"}
-                </p>
-              </div>
-            </div>
             {!!projects.length && (
               <section className="recent">
                 <h2>最近项目</h2>
@@ -269,75 +412,125 @@ export function Studio({ projectId }: { projectId?: string }) {
           </section>
         ) : (
           <section className="editor-layout">
-            <aside className="conversation">
-              <p className="section-label">项目</p>
-              <h1>{project?.name ?? "正在打开…"}</h1>
-              <p className="project-description">
-                每一个版本，都是想法向前的一步。
-              </p>
-              {project && (
-                <div className="activity">
-                  <span className="activity-check">✓</span>
-                  <div>
-                    <strong>{project.summary}</strong>
-                    <p>{project.templateName}</p>
-                    <span className="saved-state">已保存</span>
+            {chatVisible && (
+              <aside className="conversation" style={{ width: chatWidth }}>
+                <p className="section-label">Agent 对话</p>
+                <h1>一起完成这个项目</h1>
+                <p className="project-description">
+                  需求、计划、工具执行与交付记录。
+                </p>
+                {project && (
+                  <div className="activity">
+                    <span className="activity-check">✓</span>
+                    <div>
+                      <strong>{project.templateName} 项目</strong>
+                      <span className="saved-state"> · 已保存</span>
+                    </div>
                   </div>
-                </div>
-              )}
-              <div className="run-history" aria-live="polite">
-                {[...runs].reverse().map((run) => (
-                  <article className="run-card" key={run.id}>
-                    <p className="run-request">{run.request}</p>
-                    <p
-                      className={
-                        run.status === "failed"
-                          ? "run-status failed"
-                          : "run-status"
-                      }
-                    >
-                      {
-                        {
-                          queued: "等待执行",
-                          running: "正在构建",
-                          succeeded: "已交付新版本",
-                          failed: "任务失败，可重新提交",
-                        }[run.status]
-                      }
-                    </p>
-                  </article>
-                ))}
-                {!!events.length && (
-                  <ol className="run-events">
-                    {events
-                      .filter((event) => event.type !== "stage_completed")
-                      .map((event) => (
-                        <li key={event.seq}>
-                          <span>{event.payload.roleId}</span>
-                          {event.payload.message}
-                        </li>
-                      ))}
-                  </ol>
                 )}
-              </div>
-              <form className="request-form" onSubmit={submitRequest}>
-                <label htmlFor="request">你想构建或修改什么？</label>
-                <textarea
-                  id="request"
-                  value={request}
-                  onChange={(event) => setRequest(event.target.value)}
-                  placeholder="描述你的应用，或对当前版本提出修改…"
-                  maxLength={12000}
-                  required
-                />
-                <button
-                  className="primary"
-                  disabled={!project || busy || !!activeRun || !request.trim()}
-                >
-                  {activeRun ? "正在处理…" : "发送需求 ↗"}
-                </button>
-              </form>
-            </aside>
+                <div className="run-history" aria-live="polite">
+                  {[...runs].reverse().map((run) => (
+                    <article className="run-card" key={run.id}>
+                      <p className="run-request">{run.request}</p>
+                      <p
+                        className={
+                          run.status === "failed"
+                            ? "run-status failed"
+                            : "run-status"
+                        }
+                      >
+                        {
+                          {
+                            queued: "等待执行",
+                            running: "正在构建",
+                            succeeded: "已交付新版本",
+                            failed: "任务失败，可重新提交",
+                          }[run.status]
+                        }
+                      </p>
+                      {run.errorMessage && (
+                        <p className="run-error">{run.errorMessage}</p>
+                      )}
+                      {run.status === "succeeded" && (
+                        <p className="delivery-summary">
+                          {run.summary?.slice(0, 180)}
+                        </p>
+                      )}
+                      {(run.status === "succeeded" ||
+                        run.status === "failed") && (
+                        <RunDetails runId={run.id} />
+                      )}
+                    </article>
+                  ))}
+                  {!!events.length && (
+                    <details className="execution-trace" open={!!activeRun}>
+                      <summary>当前执行过程</summary>
+                      <EventList events={events} />
+                    </details>
+                  )}
+                </div>
+                <form className="request-form" onSubmit={submitRequest}>
+                  {selection && (
+                    <div className="selection-chip">
+                      <span>已选中 · {selection.text}</span>
+                      <button
+                        type="button"
+                        aria-label="清除选中元素"
+                        onClick={() => setSelection(null)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )}
+                  <label htmlFor="request">你想构建或修改什么？</label>
+                  <textarea
+                    id="request"
+                    value={request}
+                    onChange={(event) => setRequest(event.target.value)}
+                    placeholder="描述你的应用，或对当前版本提出修改…"
+                    maxLength={12000}
+                    required
+                  />
+                  <button
+                    className="primary"
+                    disabled={
+                      !project || busy || !!activeRun || !request.trim()
+                    }
+                  >
+                    {activeRun ? "正在处理…" : "发送需求 ↗"}
+                  </button>
+                </form>
+              </aside>
+            )}
+            {chatVisible && (
+              <div
+                className="panel-divider"
+                role="separator"
+                aria-label="调整对话区宽度"
+                aria-orientation="vertical"
+                tabIndex={0}
+                onPointerDown={(event) =>
+                  event.currentTarget.setPointerCapture(event.pointerId)
+                }
+                onPointerMove={(event) => {
+                  if (event.buttons)
+                    setChatWidth(
+                      Math.max(
+                        280,
+                        Math.min(window.innerWidth * 0.55, event.clientX),
+                      ),
+                    );
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "ArrowLeft")
+                    setChatWidth((width) => Math.max(280, width - 20));
+                  if (event.key === "ArrowRight")
+                    setChatWidth((width) =>
+                      Math.min(window.innerWidth * 0.55, width + 20),
+                    );
+                }}
+              />
+            )}
             <div className="editor-content">
               <div className="editor-toolbar">
                 <div className="tabs" role="tablist" aria-label="项目视图">
@@ -353,26 +546,42 @@ export function Studio({ projectId }: { projectId?: string }) {
                     role="tab"
                     aria-selected={tab === "code"}
                     className={tab === "code" ? "active" : ""}
-                    onClick={() => setTab("code")}
+                    onClick={() => { if (selecting) toggleSelection(); setCodeOpened(true); setTab("code"); }}
                   >
                     〈〉 Code
                   </button>
                 </div>
                 {project && (
-                  <button
-                    className="subtle"
-                    onClick={() =>
-                      loadProject().catch((reason: Error) =>
-                        setError(reason.message),
-                      )
-                    }
-                  >
-                    ↻ 刷新
-                  </button>
+                  <div className="preview-actions">
+                    {tab === "preview" && (
+                      <button
+                        className={
+                          selecting ? "select-element active" : "select-element"
+                        }
+                        onClick={toggleSelection}
+                        disabled={!!activeRun}
+                      >
+                        ⌖ {selecting ? "取消点选" : "点选文本"}
+                      </button>
+                    )}
+                    <button
+                      className="subtle"
+                      disabled={dirty}
+                      onClick={() =>
+                        loadProject().catch((reason: Error) =>
+                          setError(reason.message),
+                        )
+                      }
+                    >
+                      ↻ 刷新
+                    </button>
+                  </div>
                 )}
               </div>
-              {project && tab === "preview" && (
+              {project && (
                 <iframe
+                  style={{ display: tab === "preview" ? "block" : "none" }}
+                  ref={previewFrame}
                   title="应用预览"
                   className="preview-frame"
                   src={project.previewUrl}
@@ -380,27 +589,75 @@ export function Studio({ projectId }: { projectId?: string }) {
                   referrerPolicy="no-referrer"
                 />
               )}
-              {project && tab === "code" && (
-                <div className="source-panel">
-                  <nav aria-label="项目文件">
-                    {project.files.map((file) => (
-                      <button
-                        key={file.path}
-                        className={filePath === file.path ? "active" : ""}
-                        onClick={() => setFilePath(file.path)}
-                      >
-                        {file.path}
-                      </button>
-                    ))}
-                  </nav>
-                  <pre>
-                    <code>
-                      {
-                        project.files.find((file) => file.path === filePath)
-                          ?.content
+              {project && codeOpened && (
+                <div className="code-workspace" style={{ display: tab === "code" ? "flex" : "none" }}>
+                  <div className="draft-toolbar">
+                    <span role="status">
+                      {dirty
+                        ? "有未保存的修改"
+                        : draftRevision
+                          ? "草稿已保存，尚未应用"
+                          : draftNotice || "已与预览同步"}
+                    </span>
+                    <button
+                      disabled={busy || !!activeRun || !dirty}
+                      onClick={async () => {
+                        setBusy(true);
+                        setError("");
+                        try {
+                          await saveCurrentDraft();
+                        } catch (reason) {
+                          setError(
+                            reason instanceof Error
+                              ? reason.message
+                              : "保存失败。",
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      保存草稿
+                    </button>
+                    <button
+                      disabled={
+                        busy || !!activeRun || (!dirty && !draftRevision)
                       }
-                    </code>
-                  </pre>
+                      onClick={discardChanges}
+                    >
+                      丢弃
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={
+                        busy || !!activeRun || (!dirty && !draftRevision)
+                      }
+                      onClick={applyDraft}
+                    >
+                      应用到预览
+                    </button>
+                  </div>
+                  <ProjectFiles
+                    projectId={project.id}
+                    files={editFiles}
+                    baseFiles={project.files}
+                    writable={(path) =>
+                      isWritablePath(
+                        { writablePaths: project.writablePaths } as Parameters<
+                          typeof isWritablePath
+                        >[0],
+                        path,
+                      )
+                    }
+                    disabled={!!activeRun}
+                    onChange={(path, content) =>
+                      setEditFiles((previous) =>
+                        previous.map((file) =>
+                          file.path === path ? { ...file, content } : file,
+                        ),
+                      )
+                    }
+                  />
                 </div>
               )}
             </div>

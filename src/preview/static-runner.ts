@@ -7,6 +7,7 @@ import {
   type Template,
 } from "../core/contracts";
 import { writeArtifact } from "./artifacts";
+import { isWritablePath } from "../projects/paths";
 
 export function validateFiles(
   template: Template,
@@ -18,9 +19,30 @@ export function validateFiles(
   const paths = new Set<string>();
   let size = 0;
   for (const file of parsed.data) {
-    if (!template.writablePaths.includes(file.path) || paths.has(file.path)) {
+    const original = template.files.find((item) => item.path === file.path);
+    if (
+      (!original && !isWritablePath(template, file.path)) ||
+      paths.has(file.path) ||
+      file.path.includes("..") ||
+      file.path.startsWith("/") ||
+      file.path.includes("\\") ||
+      file.path.includes("\0")
+    ) {
       return [
         { stage: "files", path: file.path, message: "文件路径越界或重复。" },
+      ];
+    }
+    if (
+      original &&
+      !isWritablePath(template, file.path) &&
+      file.content !== original.content
+    ) {
+      return [
+        {
+          stage: "files",
+          path: file.path,
+          message: "模板入口文件为只读，请保留原始内容。",
+        },
       ];
     }
     paths.add(file.path);

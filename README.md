@@ -1,10 +1,10 @@
 # Atoms Studio
 
-基于 Next.js、TypeScript 和 PostgreSQL 的应用生成工作台。架构和验收安排见项目文档。 [架构设计](./Atoms%20可扩展架构设计.md) · [开发计划](./Atoms%20Editor%20首版开发计划.md)
+用户描述要构建或修改的应用，协调 Agent 规划任务，工程 Agent 操作项目工具并观察执行结果，审查 Agent 核对改动。构建与浏览器验证通过后交付成功版本。工作台提供对话、工具活动、Preview、工程文件树、搜索、多文件 Monaco 编辑与元素点选。 [当前开发目标](./Agent%20框架开发目标.md) · [竞品用户场景](./Atoms%20竞品分析.md)
 
 ## 本地启动
 
-使用 Node.js 22.13 及以上版本、PostgreSQL 18 和 pgvector。可用 Docker Compose 启动项目数据库，也可连接已安装 pgvector 的 PostgreSQL 实例。
+使用 Node.js 22.13 及以上版本、PostgreSQL 18 和 pgvector。可通过 Compose 启动数据库，也可连接已安装 pgvector 的 PostgreSQL 实例。
 
 ```sh
 npm install
@@ -12,7 +12,9 @@ docker compose up -d database
 cp .env.example .env.local
 ```
 
-在 `.env.local` 配置 `DATABASE_URL`。使用 Compose 时填写 `postgresql://atoms:atoms-local@127.0.0.1:55432/atoms_editor`。用下方命令生成随机值并填写 `PREVIEW_SECRET`，Next.js、worker 和预览进程需使用同一个值。
+在 `.env.local` 配置数据库和模型。Compose 对应的连接串为 `postgresql://atoms:atoms-local@127.0.0.1:55432/atoms_editor`。DeepSeek 官方地址为 `https://api.deepseek.com`，当前联调模型为 `deepseek-flash`。密钥填写到 `MODEL_API_KEY`。
+
+分别生成随机值填写 `PREVIEW_SECRET` 和 `AUTH_SECRET`。Next.js、worker 与预览服务使用同一个环境文件。
 
 ```sh
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
@@ -20,7 +22,7 @@ npm run db:migrate
 npm run db:seed
 ```
 
-在三个终端分别运行预览服务、worker 和工作台。
+在三个终端分别执行下列命令。打开 http://127.0.0.1:3000 后，直接输入需求并开始构建。
 
 ```sh
 npm run preview
@@ -34,11 +36,31 @@ npm run worker
 npm run dev
 ```
 
-打开 http://127.0.0.1:3000，填写项目名称并创建项目。在左侧提交需求后，LangGraph 调用生成和审查两个角色，验证成功才更新预览。刷新或重新打开项目时从 PostgreSQL 读取成功版本及任务历史。
+浏览器验证需要 Playwright Chromium，可执行 `npx playwright install chromium` 安装。也可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定本机 Chrome。配置发生变化后重启 worker 和预览服务。
 
-在 `.env.local` 设置兼容 OpenAI 的 `MODEL_BASE_URL`、`MODEL_NAME` 和 `MODEL_API_KEY`。DeepSeek 使用官方地址 `https://api.deepseek.com`，本地联调采用 `deepseek-flash`。模型调用只发生在 worker，密钥留在环境文件中。
+本机开发数据库使用仓库内 `.data/postgres`，监听 127.0.0.1:55432。停止后可用已安装的 PostgreSQL 18 启动该目录，再运行三个应用进程。
 
-## 当前验证入口
+## Agent 执行与扩展
+
+- `src/agent/roles.ts` 定义示例协调、工程与审查角色，`src/agent/graph.ts` 用 LangGraph 编排角色交接、验证、修复和提交。
+- 工作流的 `preparation` 列表可接入设计、架构等角色，结构化产出传入后续角色上下文。角色可配置独立模型和密钥环境变量名称，默认共用本地模型配置。
+- `src/agent/harness.ts` 驱动“调用模型、执行工具、回传结果、继续决策”的循环。角色通过工具白名单和执行预算接入。
+- `src/agent/tools.ts` 注册带输入 schema 的项目工具，包括文件读写、进度更新、构建、浏览器观察和交付。浏览器工具可填表、点击、筛选与检查文本。修改源码后，交付工具要求重新验证。
+- `src/skills/router.ts` 按项目技术栈、任务和角色加载 Skill。任务保存选定的版本，执行中的任务沿用其快照。
+- `src/core/extensions.ts` 注册项目运行器与角色实现。初始化配置提供通用工程骨架，工程 Agent 可以在允许的项目目录创建组件。
+- `src/runs/` 和 PostgreSQL 保存任务与工具事件。SSE 支持回放，页面关闭后 worker 继续运行，交付版本在事务中更新。
+
+当前内置原生网页与受限 React + Vite 运行环境。React 使用固定依赖，源码位于 `src`，构建进程读取项目候选文件，编译成功后在独立预览源验证。应用运行状态按当前生成代码管理，演示场景采用内存状态。
+
+## 管理与存储
+
+在 `.env.local` 设置 `SUPER_ADMIN_USER_ID` 和 `SUPER_ADMIN_PASSWORD`，通过 `/login` 登录。服务端以已验证会话匹配固定管理员 ID，超级管理员可访问 `/admin` 维护 Skills 和技术栈初始化配置的草稿、发布版本与启用状态。发布版本不可变，恢复通过切换发布指针完成。
+
+PostgreSQL 保存项目、源码版本、手工草稿、任务、执行快照和事件。pgvector 已启用，语义检索按具体 Agent 场景接入。预览产物位于 `ARTIFACT_DIR`，URL 限定产物及有效期。预览服务监听 127.0.0.1，部署时需通过独立预览域名代理。数据库与产物目录需持久保存。
+
+## 验证
+
+基础检查和本地服务验收可分别运行。
 
 ```sh
 npm run typecheck
@@ -46,20 +68,19 @@ npm test
 npm run build
 npm run test:smoke
 npm run test:runs
+npm run test:admin
+npm run test:extensions
 ```
 
-数据库迁移用事务与 advisory lock 串行执行，重复运行会跳过已应用的文件。模板与 Skill 种子也支持重复运行。已发布目录版本由数据库触发器保护，修改时创建新版本。
+以下验收会调用配置的模型并创建项目。第一条打印项目 ID，第二条在该项目上验证对话续改。
 
-浏览器验收需要已启动工作台和预览服务，并安装 Playwright Chromium。也可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定本机 Chrome 路径。
+```sh
+npm run test:agent
+npm run test:followup -- <project-id>
+```
 
-2026-12-08 已通过第一里程碑验收，使用 PostgreSQL 18.7 和 pgvector 0.8.7 实测迁移重复执行、模板种子、向量距离运算和项目版本持久化。5 项扩展与预览边界测试、类型检查、生产构建通过。浏览器验收覆盖创建项目、新增筛选、刷新恢复、源码查看、预览签名拒绝和移动端宽度。
+点选修改可通过 `node --env-file=.env.local --import tsx scripts/selection-smoke.ts <project-id>` 验收，检查工具循环完成修改后，目标文本之外的源码保持一致。
 
-预览产物存于 `ARTIFACT_DIR`，URL 包含限定产物和有效期的签名。预览服务独立于工作台，iframe 使用 `sandbox="allow-scripts allow-forms"`。本地预览监听 127.0.0.1，部署时需通过独立预览域名代理。数据库和产物目录都需要持久保存。
+2026-12-08 已实测自然语言生成预约应用、协调与工程角色交接、实际工具循环、独立审查和版本交付。浏览器验证了新增预约与状态筛选。继续对话增加日期排序后，原有新增和筛选功能仍可操作。扩展验收验证了替换注册角色、运行中发布 Skill 后保持版本快照和每任务只提交一次版本。其他检查以命令实际结果为准。
 
-## 扩展入口
-
-- `src/core/contracts.ts` 定义模板、Skill、角色、工作流和运行器的输入输出。
-- `src/core/extensions.ts` 注册可执行实现，`src/skills/router.ts` 按技术栈、任务与角色匹配版本。
-- `migrations/` 保存数据库迁移，`scripts/seed.ts` 发布内置模板与 Skill。
-
-第二里程碑已通过真实 DeepSeek 验证，生成和独立审查后交付新标题，浏览器确认原有新增岗位功能可用。任务验收覆盖并发请求去重、同 ID 不同请求冲突、失败候选保护、事件回放、成功重试和旧基线拒绝。管理页、React 运行器、Monaco 编辑及点选修改继续按计划实现。
+个人博客任务暴露的浏览器会话保持与同名元素定位问题正在修复。当前代码已加入持久浏览器会话与精确选择器，仍需完成该任务的端到端复验。

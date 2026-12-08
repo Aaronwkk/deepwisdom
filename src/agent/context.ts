@@ -1,5 +1,10 @@
 import type { PoolClient } from "pg";
-import { skillSchema, templateSchema, type Skill } from "../core/contracts";
+import {
+  skillSchema,
+  templateSchema,
+  type Skill,
+  type VersionRef,
+} from "../core/contracts";
 import { roles, runners, workflows } from "../core/extensions";
 import { transaction } from "../db/client";
 import { routeSkills } from "../skills/router";
@@ -22,7 +27,10 @@ async function getRequiredSkills(
   return result;
 }
 
-export async function loadRunContext(runId: string) {
+export async function loadRunContext(
+  runId: string,
+  workflowRef: VersionRef = { id: "web-app", version: 2 },
+) {
   return transaction(async (client) => {
     await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const run = await client.query(
@@ -41,7 +49,7 @@ export async function loadRunContext(runId: string) {
     const runner = runners.resolve(template.runner);
     if (runner.stackId !== template.stackId)
       throw new Error("Template runner stack mismatch");
-    const workflow = workflows.resolve({ id: "web-app", version: 1 });
+    const workflow = workflows.resolve(workflowRef);
     const published = await client.query(
       `SELECT v.definition FROM catalog_items i JOIN catalog_versions v
        ON v.kind = i.kind AND v.item_id = i.id AND v.version = i.published_version
@@ -52,8 +60,9 @@ export async function loadRunContext(runId: string) {
       skillSchema.parse(item.definition),
     );
     const routed: Record<string, Skill[]> = {};
-    const roleRefs =
-      request.kind === "generate" ? Object.values(workflow.roles) : [];
+    const preparation = workflow.preparation ?? (workflow.roles.plan ? [workflow.roles.plan] : []);
+    const roleRefs = request.kind === "generate"
+      ? [...preparation, workflow.roles.generate, workflow.roles.review] : [];
     for (const ref of roleRefs) {
       const role = roles.resolve(ref);
       routed[role.id] = routeSkills({
@@ -90,6 +99,7 @@ export async function loadRunContext(runId: string) {
       template,
       runner,
       workflow,
+      preparation,
       skills: routed,
       files: request.kind === "edit" ? request.files : row.source_files,
     };

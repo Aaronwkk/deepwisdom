@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { roles } from "../core/extensions";
 import type { Diagnostic, SourceFile } from "../core/contracts";
+import { roleOutputSchema } from "../core/contracts";
 import { transaction } from "../db/client";
 import { appendEvent, recordEvent } from "../runs/repository";
 import { discardArtifact } from "../preview/artifacts";
 import { verifyArtifact } from "../preview/verify";
 import type { RunContext } from "./context";
 import { AgentError } from "./model";
+import { applySelectedText } from "../projects/selection";
 
 const State = Annotation.Root({
   files: Annotation<SourceFile[]>(),
@@ -15,6 +17,8 @@ const State = Annotation.Root({
   diagnostics: Annotation<Diagnostic[]>(),
   repairs: Annotation<number>(),
   artifactId: Annotation<string>(),
+  plan: Annotation<{ title: string; steps: string[] } | undefined>(),
+  roleContext: Annotation<Record<string, unknown>>(),
 });
 
 export async function executeGraph(
@@ -22,6 +26,13 @@ export async function executeGraph(
   signal: AbortSignal,
 ): Promise<void> {
   const artifacts = new Set<string>();
+  const userRequest =
+    context.request.kind === "generate" ? context.request.request : "";
+  const selection =
+    context.request.kind === "generate" ? context.request.selection : undefined;
+  const request = selection
+    ? `${userRequest}\nApply the requested edit only to the selected text element. Preserve all other elements and behavior. Selection: ${JSON.stringify(selection)}`
+    : userRequest;
   let committedArtifact = "";
   async function stage<T>(
     name: string,
@@ -46,6 +57,34 @@ export async function executeGraph(
     return result;
   }
   const graph = new StateGraph(State)
+    .addNode("coordinate", async (state) => {
+      let plan = state.plan;
+      const roleContext = { ...state.roleContext };
+      for (const ref of context.preparation) {
+        const role = roles.resolve(ref);
+        const result = await stage(role.capability === "plan" ? "plan" : "handoff", async () =>
+          roleOutputSchema.parse(await role.invoke({
+            request, template: context.template, files: context.files,
+            model: role.model,
+              skills: context.skills[role.id] ?? [], diagnostics: [], signal,
+            plan, context: roleContext,
+            availableTools: roles.resolve(context.workflow.roles.generate).tools,
+          })), role.id);
+        if (result.kind === "plan") {
+          plan = { title: result.title, steps: result.steps };
+          await recordEvent(context.runId, "plan_ready", {
+            roleId: role.id,
+            message: result.title + "\n" + result.steps.map((step, index) => (index + 1) + ". " + step).join("\n"),
+          });
+        } else if (result.kind === "context") {
+          roleContext[role.id] = result.data;
+          await recordEvent(context.runId, "handoff_completed", { roleId: role.id, message: result.summary });
+        } else {
+          throw new AgentError("INVALID_ROLE_OUTPUT", "准备角色应交付计划或结构化上下文。");
+        }
+      }
+      return { plan, roleContext };
+    })
     .addNode("generate", (state) =>
       stage(
         "generate",
@@ -53,25 +92,40 @@ export async function executeGraph(
           const role = roles.resolve(context.workflow.roles.generate);
           if (role.capability !== "generate")
             throw new Error("Generator capability mismatch");
-          const result = await role.invoke({
-            request:
-              context.request.kind === "generate"
-                ? context.request.request
-                : "",
-            template: context.template,
-            files: state.files,
-            skills: context.skills[role.id],
-            diagnostics: state.diagnostics,
-            signal,
-          });
+          const result = roleOutputSchema.parse(
+            await role.invoke({
+              request,
+              template: context.template,
+              files: state.files,
+              model: role.model,
+              skills: context.skills[role.id],
+              diagnostics: state.diagnostics,
+              signal,
+              plan: state.plan,
+              context: state.roleContext,
+              emit: (event) =>
+                recordEvent(context.runId, event.type, {
+                  roleId: role.id,
+                  message: event.message,
+                  ...(event.toolName ? { toolName: event.toolName } : {}),
+                  ...(event.details ? { details: event.details } : {}),
+                }),
+            }),
+          );
           if (result.kind !== "candidate")
             throw new AgentError(
               "INVALID_ROLE_OUTPUT",
               "生成角色未返回候选文件。",
             );
           return {
-            files: result.files,
-            summary: result.summary,
+            files: selection
+              ? applySelectedText(
+                  context.files,
+                  result.files,
+                  selection.elementId,
+                )
+              : result.files,
+            summary: selection ? "已更新选中的文本元素" : result.summary,
             diagnostics: [],
           };
         },
@@ -85,17 +139,19 @@ export async function executeGraph(
           const role = roles.resolve(context.workflow.roles.review);
           if (role.capability !== "review")
             throw new Error("Reviewer capability mismatch");
-          const result = await role.invoke({
-            request:
-              context.request.kind === "generate"
-                ? context.request.request
-                : "",
-            template: context.template,
-            files: state.files,
-            skills: context.skills[role.id],
-            diagnostics: [],
-            signal,
-          });
+          const result = roleOutputSchema.parse(
+            await role.invoke({
+              request,
+              template: context.template,
+              files: state.files,
+              model: role.model,
+              skills: context.skills[role.id],
+              diagnostics: [],
+              signal,
+              plan: state.plan,
+              context: state.roleContext,
+            }),
+          );
           if (result.kind !== "review")
             throw new AgentError(
               "INVALID_ROLE_OUTPUT",
@@ -184,14 +240,28 @@ export async function executeGraph(
           await appendEvent(client, context.runId, "version_committed", {
             message: state.summary,
           });
+          if (
+            context.request.kind === "edit" &&
+            context.request.draftRevision !== undefined
+          ) {
+            await client.query(
+              "DELETE FROM drafts WHERE project_id = $1 AND revision = $2",
+              [context.projectId, context.request.draftRevision],
+            );
+          }
         });
         committedArtifact = state.artifactId;
         return {};
       }),
     )
     .addConditionalEdges(START, () =>
-      context.request.kind === "edit" ? "build" : "generate",
+      context.request.kind === "edit"
+        ? "build"
+        : context.preparation.length
+          ? "coordinate"
+          : "generate",
     )
+    .addEdge("coordinate", "generate")
     .addEdge("generate", "review")
     .addConditionalEdges("review", (state) =>
       state.diagnostics.length ? retryTarget(state.repairs) : "build",
@@ -221,6 +291,8 @@ export async function executeGraph(
         diagnostics: [],
         repairs: 0,
         artifactId: "",
+        plan: undefined,
+        roleContext: {},
       },
       { signal, recursionLimit: 30 },
     );
@@ -233,6 +305,8 @@ export async function executeGraph(
 
 function stageLabel(stage: string): string {
   const labels: Record<string, string> = {
+    plan: "制定任务计划",
+    handoff: "协作角色处理任务",
     generate: "生成候选代码",
     review: "审查候选代码",
     build: "构建候选预览",

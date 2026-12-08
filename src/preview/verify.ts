@@ -1,31 +1,165 @@
-import { chromium } from "playwright";
+import { chromium, type Browser, type FrameLocator, type Page } from "playwright";
+import { z } from "zod";
 import type { Diagnostic } from "../core/contracts";
 import { previewUrl } from "./urls";
 
-export async function verifyArtifact(id: string, signal: AbortSignal): Promise<Diagnostic[]> {
-  const browser = await chromium.launch({
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-    timeout: 15_000,
-  });
-  const abort = () => { void browser.close(); };
-  signal.addEventListener("abort", abort, { once: true });
-  try {
-    signal.throwIfAborted();
-    const page = await browser.newPage();
-    page.setDefaultTimeout(15_000);
-    const diagnostics: Diagnostic[] = [];
-    page.on("pageerror", (error) => diagnostics.push({ stage: "preview", message: error.message }));
-    page.on("requestfailed", (request) => diagnostics.push({ stage: "preview", message: `资源加载失败：${new URL(request.url()).pathname.split("/").pop()}` }));
+export const browserActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("fill"), label: z.string(), value: z.string(), selector: z.string().max(500).optional() }),
+  z.object({
+    kind: z.literal("click"),
+    name: z.string().default(""),
+    role: z.enum(["button", "link", "tab", "checkbox", "radio"]).default("button"),
+    selector: z.string().max(500).optional(),
+  }).refine((action) => action.name.length > 0 || !!action.selector),
+  z.object({ kind: z.literal("select"), label: z.string(), value: z.string(), selector: z.string().max(500).optional() }),
+  z.object({ kind: z.literal("expect_text"), text: z.string() }),
+]);
+export const previewViewportSchema = z.object({
+  width: z.number().int().min(320).max(1920),
+  height: z.number().int().min(480).max(1440),
+});
+type BrowserAction = z.infer<typeof browserActionSchema>;
+type Viewport = z.infer<typeof previewViewportSchema>;
+
+export class PreviewSession {
+  private readonly frame: FrameLocator;
+  private readonly diagnostics: Diagnostic[] = [];
+  private readonly abort: () => void;
+  private closing?: Promise<void>;
+
+  private constructor(
+    private readonly browser: Browser,
+    private readonly page: Page,
+    readonly artifactId: string,
+    readonly viewport: Viewport,
+    private readonly signal: AbortSignal,
+  ) {
+    this.frame = page.frameLocator('iframe[title="verify"]');
+    this.abort = () => { void this.close(); };
+    signal.addEventListener("abort", this.abort, { once: true });
+    page.on("pageerror", (error) => this.diagnostics.push({ stage: "preview", message: error.message }));
+    page.on("requestfailed", (request) => this.diagnostics.push({
+      stage: "preview", message: "资源加载失败：" + new URL(request.url()).pathname.split("/").pop(),
+    }));
     page.on("response", (response) => {
-      if (response.status() >= 400) diagnostics.push({ stage: "preview", message: `资源返回 HTTP ${response.status()}` });
+      if (response.status() >= 400) this.diagnostics.push({
+        stage: "preview",
+        message: "资源 " + new URL(response.url()).pathname.split("/").pop() + " 返回 HTTP " + response.status(),
+      });
     });
-    await page.setContent(`<iframe title="verify" sandbox="allow-scripts allow-forms" src="${previewUrl(id)}"></iframe>`, { waitUntil: "load", timeout: 15_000 });
-    const frame = page.frameLocator('iframe[title="verify"]');
-    const children = await frame.locator("body > *").count();
-    if (!children) diagnostics.push({ stage: "preview", message: "页面没有可见的应用入口。" });
-    return diagnostics;
-  } finally {
-    signal.removeEventListener("abort", abort);
-    await browser.close();
   }
+
+  static async open(id: string, signal: AbortSignal, viewport: Viewport = { width: 1280, height: 900 }) {
+    signal.throwIfAborted();
+    const browser = await chromium.launch({
+      executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+      timeout: 15000,
+    });
+    const page = await browser.newPage({ viewport, reducedMotion: "reduce" });
+    page.setDefaultTimeout(10000);
+    const session = new PreviewSession(browser, page, id, viewport, signal);
+    try {
+      await page.setContent(
+        `<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style><iframe title="verify" sandbox="allow-scripts allow-forms" src="${previewUrl(id)}"></iframe>`,
+        { waitUntil: "load", timeout: 15000 },
+      );
+      await session.frame.locator("html").evaluate((html) => {
+        html.style.setProperty("scroll-behavior", "auto", "important");
+        html.ownerDocument.body.style.setProperty("scroll-behavior", "auto", "important");
+      });
+      try {
+        await session.frame.locator("body > :not(script)").first().waitFor({ state: "visible", timeout: 3000 });
+      } catch {
+        session.diagnostics.push({ stage: "preview", message: "预览没有渲染可见内容。" });
+      }
+      return session;
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
+  }
+
+  async inspect(actions: BrowserAction[] = []) {
+    this.signal.throwIfAborted();
+    const initialDiagnostics = this.diagnostics.length;
+    const diagnostics = [...this.diagnostics];
+    let checkedActions = 0;
+    try {
+      for (const action of actions) {
+        this.signal.throwIfAborted();
+        if (action.kind === "fill") {
+          const target = action.selector ? this.frame.locator(action.selector) : this.frame.getByLabel(action.label, { exact: true });
+          await target.fill(action.value);
+        }
+        if (action.kind === "click") {
+          const target = action.selector ? this.frame.locator(action.selector) : this.frame.getByRole(action.role, { name: action.name, exact: true });
+          await target.click();
+        }
+        if (action.kind === "select") {
+          const target = action.selector ? this.frame.locator(action.selector) : this.frame.getByLabel(action.label, { exact: true });
+          await target.selectOption(action.value);
+        }
+        if (action.kind === "expect_text") await this.frame.getByText(action.text, { exact: false }).first().waitFor();
+        checkedActions++;
+      }
+    } catch (error) {
+      diagnostics.push({
+        stage: "preview",
+        message: error instanceof Error ? error.message.replace(/\u001b\[[0-9;]*m/g, "").slice(0, 1500) : "交互检查失败。",
+      });
+    }
+    const elements = await this.frame.locator("button,a,input,select,textarea,[role=button],[role=tab]").evaluateAll((nodes) => {
+      function selector(element: Element) {
+        const parts: string[] = [];
+        let current: Element | null = element;
+        while (current && current.tagName !== "HTML") {
+          if (current.id) { parts.unshift("#" + CSS.escape(current.id)); break; }
+          const editId = current.getAttribute("data-edit-id");
+          if (editId && document.querySelectorAll("[data-edit-id=" + JSON.stringify(editId) + "]").length === 1) {
+            parts.unshift("[data-edit-id=" + JSON.stringify(editId) + "]");
+            break;
+          }
+          const parent: Element | null = current.parentElement;
+          const index = parent ? Array.from(parent.children).indexOf(current) + 1 : 1;
+          parts.unshift(current.tagName.toLowerCase() + ":nth-child(" + index + ")");
+          current = parent;
+        }
+        return parts.join(" > ");
+      }
+      return nodes.filter((node) => node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden")
+        .slice(0, 80).map((node) => ({
+          role: node.getAttribute("role") ?? ({ A: "link", BUTTON: "button", INPUT: "input", SELECT: "select", TEXTAREA: "textbox" } as Record<string, string>)[node.tagName],
+          name: (node.getAttribute("aria-label") || node.textContent || node.getAttribute("placeholder") || "").replace(/\s+/g, " ").trim().slice(0, 150),
+          selector: selector(node),
+        }));
+    });
+    return {
+      diagnostics: [...diagnostics, ...this.diagnostics.slice(initialDiagnostics)],
+      text: (await this.frame.locator("body").innerText()).slice(0, 6000),
+      elements,
+      checkedActions,
+      viewport: this.viewport,
+    };
+  }
+
+  async close() {
+    this.signal.removeEventListener("abort", this.abort);
+    this.closing ??= this.browser.close().catch(() => {});
+    await this.closing;
+  }
+}
+
+export async function inspectArtifact(
+  id: string,
+  signal: AbortSignal,
+  actions: BrowserAction[] = [],
+  viewport: Viewport = { width: 1280, height: 900 },
+) {
+  const session = await PreviewSession.open(id, signal, viewport);
+  try { return await session.inspect(actions); }
+  finally { await session.close(); }
+}
+
+export async function verifyArtifact(id: string, signal: AbortSignal): Promise<Diagnostic[]> {
+  return (await inspectArtifact(id, signal)).diagnostics;
 }

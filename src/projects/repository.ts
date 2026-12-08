@@ -4,8 +4,10 @@ import { getTemplate, listTemplates } from "../catalog/repository";
 import { runners } from "../core/extensions";
 import { discardArtifact } from "../preview/artifacts";
 import { previewUrl } from "../preview/urls";
+import { verifyArtifact } from "../preview/verify";
 import { HttpError } from "../http/errors";
 import type { SourceFile } from "../core/contracts";
+import type { DraftView } from "./drafts";
 
 export interface ProjectView {
   id: string;
@@ -15,6 +17,8 @@ export interface ProjectView {
   summary: string;
   files: SourceFile[];
   previewUrl: string;
+  draft: DraftView | null;
+  writablePaths: string[];
 }
 
 export async function createProject(
@@ -34,6 +38,11 @@ export async function createProject(
   const projectId = randomUUID();
   const versionId = randomUUID();
   try {
+    const diagnostics = await verifyArtifact(
+      result.artifactId,
+      AbortSignal.timeout(20_000),
+    );
+    if (diagnostics.length) throw new HttpError(422, diagnostics[0].message);
     await transaction(async (client) => {
       // Recheck publication under lock, so concurrent retirement cannot create a new project.
       const published = await client.query(
@@ -56,7 +65,7 @@ export async function createProject(
           result.artifactId,
           template.id,
           template.version,
-          "从模板创建项目",
+          "已初始化项目工作区",
         ],
       );
       await client.query(
@@ -86,8 +95,10 @@ export async function listProjects(): Promise<
 
 export async function getProject(id: string): Promise<ProjectView> {
   const result = await database().query(
-    `SELECT p.*, v.source_files, v.artifact_id, v.summary FROM projects p
-     JOIN versions v ON v.project_id = p.id AND v.id = p.head_version_id WHERE p.id = $1`,
+    `SELECT p.*, v.source_files, v.artifact_id, v.summary,
+     d.base_version_id AS draft_base, d.revision AS draft_revision, d.changed_files AS draft_files
+     FROM projects p JOIN versions v ON v.project_id = p.id AND v.id = p.head_version_id
+     LEFT JOIN drafts d ON d.project_id = p.id WHERE p.id = $1`,
     [id],
   );
   if (!result.rowCount) throw new HttpError(404, "项目不存在。");
@@ -104,5 +115,13 @@ export async function getProject(id: string): Promise<ProjectView> {
     summary: row.summary,
     files: row.source_files,
     previewUrl: previewUrl(row.artifact_id),
+    writablePaths: template.writablePaths,
+    draft: row.draft_revision
+      ? {
+          baseVersionId: row.draft_base,
+          revision: row.draft_revision,
+          files: row.draft_files,
+        }
+      : null,
   };
 }

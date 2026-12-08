@@ -5,7 +5,7 @@ import { routeSkills } from "../src/skills/router";
 import { Registry } from "../src/core/registry";
 
 test("routing pins required versions and isolates stacks and roles", () => {
-  const newer = { ...staticSkills[0], version: 2 };
+  const newer = { ...staticSkills[0], version: staticSkills[0].version + 1 };
   const result = routeSkills({
     template: staticTemplate,
     roleId: "generator",
@@ -23,7 +23,7 @@ test("routing pins required versions and isolates stacks and roles", () => {
   });
   assert.deepEqual(
     result.map(({ id, version }) => ({ id, version })),
-    [{ id: "static-generate", version: 1 }],
+    [{ id: "static-generate", version: staticSkills[0].version }],
   );
 });
 

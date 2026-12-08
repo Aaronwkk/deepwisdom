@@ -1,5 +1,7 @@
 # Atoms Demo 技术方案
 
+当前开发以用户最新确认的 Agent 框架目标为准，下面保留原设计供对照。 [Agent 框架开发目标](./Agent%20框架开发目标.md)
+
 本方案面向面试挑战，采用 **Next.js App Router + TypeScript LangGraph + PostgreSQL（含 pgvector）+ Monaco Editor + 隔离网页预览**。第一阶段交付可扩展的工作台主框架、基于角色的多 Agent 协作、Skills Router、模板目录和超级管理员后台。用原生 HTML/CSS/JS 和受限 React + Vite 验证两个技术栈能走同一条生成与交付链路。 [可扩展架构设计](./Atoms%20可扩展架构设计.md) · [面试挑战拆解](./Atoms%20Demo%20面试挑战拆解.md)
 
 ## 1. Atoms 能力与方案选型

@@ -1,5 +1,7 @@
 # Atoms Editor 首版开发计划
 
+当前开发以用户最新确认的 Agent 框架目标为准，下面保留原设计供对照。 [Agent 框架开发目标](./Agent%20框架开发目标.md)
+
 第一阶段交付可扩展的项目工作台。用户提交需求后，可以看到不同 Agent 角色的执行进度，并在右侧操作生成的应用。聊天、Code 手工修改和 Preview 点选共用同一个项目及版本记录。超级管理员通过管理页面维护 Skills 和模板。
 
 本计划采用 Next.js App Router、TypeScript LangGraph、PostgreSQL（含 pgvector）、Monaco 和隔离 iframe。此前访问题目给出的会话跳转到登录页，功能范围依据 Atoms 公开的项目聊天、代码与可视化编辑手册。元素点选提前到首版，范围定为单个文本元素。 [指定会话](https://atoms.dev/zh/chat/0a43f23b7db64b6194c64731141fa79d?block=Editor) · [项目聊天](https://help.atoms.dev/zh/articles/12129550-project-chat) · [代码和文件](https://help.atoms.dev/zh/articles/12129559-code-and-files) · [可视化编辑与预览](https://help.atoms.dev/zh/articles/12129553-design-and-preview) · [技术方案](./Atoms%20Demo%20技术方案.md)

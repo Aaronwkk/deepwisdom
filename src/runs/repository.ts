@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { database, transaction } from "../db/client";
 import { HttpError } from "../http/errors";
 import type { RunEvent, RunRequest, RunView } from "./contracts";
+import { locateSelectedText } from "../projects/selection";
 
 export async function appendEvent(
   client: PoolClient,
@@ -48,6 +49,42 @@ export async function createRun(
     if (project.rows[0].head_version_id !== input.baseVersionId) {
       throw new HttpError(409, "项目版本已变更，请刷新后重试。");
     }
+    if (input.kind === "generate" && input.selection) {
+      if (input.selection.versionId !== input.baseVersionId)
+        throw new HttpError(409, "点选的版本已过期，请重新选择。");
+      const baseline = await client.query(
+        "SELECT source_files FROM versions WHERE project_id = $1 AND id = $2",
+        [projectId, input.baseVersionId],
+      );
+      try {
+        const target = locateSelectedText(
+          baseline.rows[0].source_files,
+          input.selection.elementId,
+        );
+        if (target.text !== input.selection.text)
+          throw new Error("目标文本已变更，请重新点选。");
+      } catch (error) {
+        throw new HttpError(
+          422,
+          error instanceof Error ? error.message : "无法定位目标。",
+        );
+      }
+    }
+    const draft = await client.query(
+      "SELECT revision, changed_files = $2::jsonb AS matches FROM drafts WHERE project_id = $1",
+      [projectId, JSON.stringify(input.kind === "edit" ? input.files : [])],
+    );
+    if (input.kind === "generate" && draft.rowCount)
+      throw new HttpError(409, "请先应用或丢弃手工草稿，再提交需求。");
+    if (
+      input.kind === "edit" &&
+      input.draftRevision !== undefined &&
+      (!draft.rowCount ||
+        draft.rows[0].revision !== input.draftRevision ||
+        !draft.rows[0].matches)
+    ) {
+      throw new HttpError(409, "草稿版本已变更，请重新保存后应用。");
+    }
     const active = await client.query(
       "SELECT 1 FROM runs WHERE project_id = $1 AND status IN ('queued', 'running')",
       [projectId],
@@ -72,7 +109,10 @@ export async function createRun(
 
 export async function listRuns(projectId: string): Promise<RunView[]> {
   const result = await database().query(
-    "SELECT id, kind, status, request_payload, error_code, result_version_id FROM runs WHERE project_id = $1 ORDER BY created_at DESC LIMIT 50",
+    `SELECT id, kind, status, request_payload, error_code, result_version_id,
+     (SELECT payload->>'message' FROM run_events e WHERE e.run_id = runs.id AND e.type = 'failed' ORDER BY seq DESC LIMIT 1) AS error_message,
+     (SELECT v.summary FROM versions v WHERE v.id = runs.result_version_id) AS summary
+     FROM runs WHERE project_id = $1 ORDER BY created_at DESC LIMIT 50`,
     [projectId],
   );
   return result.rows.map((row) => ({
@@ -81,7 +121,9 @@ export async function listRuns(projectId: string): Promise<RunView[]> {
     status: row.status,
     request: row.request_payload.request ?? "应用手工修改",
     errorCode: row.error_code,
+    errorMessage: row.error_message,
     resultVersionId: row.result_version_id,
+    summary: row.summary,
   }));
 }
 

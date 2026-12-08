@@ -7,12 +7,20 @@ export const runRequestSchema = z.discriminatedUnion("kind", [
     requestId: z.uuid(),
     baseVersionId: z.uuid(),
     request: z.string().trim().min(1).max(12_000),
+    selection: z
+      .object({
+        versionId: z.uuid(),
+        elementId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        text: z.string().max(3000),
+      })
+      .optional(),
   }),
   z.object({
     kind: z.literal("edit"),
     requestId: z.uuid(),
     baseVersionId: z.uuid(),
     files: filesSchema,
+    draftRevision: z.number().int().positive().optional(),
   }),
 ]);
 export type RunRequest = z.infer<typeof runRequestSchema>;
@@ -24,11 +32,19 @@ export interface RunView {
   status: RunStatus;
   request: string;
   errorCode: string | null;
+  errorMessage: string | null;
   resultVersionId: string | null;
+  summary: string | null;
 }
 
 export interface RunEvent {
   seq: number;
   type: string;
-  payload: { stage?: string; roleId?: string; message: string };
+  payload: {
+    stage?: string;
+    roleId?: string;
+    toolName?: string;
+    details?: string;
+    message: string;
+  };
 }

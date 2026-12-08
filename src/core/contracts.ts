@@ -66,29 +66,83 @@ export interface Runner {
 }
 
 export interface RoleInput {
+  model?: ModelConfiguration;
   request: string;
   template: Template;
   files: SourceFile[];
   skills: Skill[];
   diagnostics: Diagnostic[];
   signal: AbortSignal;
+  plan?: { title: string; steps: string[] };
+  context?: Record<string, unknown>;
+  availableTools?: string[];
+  emit?: (event: {
+    type: string;
+    message: string;
+    toolName?: string;
+    details?: string;
+  }) => Promise<void>;
 }
 
 export type RoleOutput =
+  | { kind: "plan"; title: string; steps: string[] }
+  | { kind: "context"; summary: string; data: Record<string, unknown> }
   | { kind: "candidate"; files: SourceFile[]; summary: string }
   | { kind: "review"; approved: boolean; diagnostics: Diagnostic[] };
+
+export const roleOutputSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("context"), summary: z.string().min(1).max(1000),
+    data: z.record(z.string(), z.unknown()).refine((data) => JSON.stringify(data).length <= 20000),
+  }),
+  z.object({
+    kind: z.literal("plan"),
+    title: z.string().min(1).max(200),
+    steps: z.array(z.string().min(1).max(500)).min(1).max(8),
+  }),
+  z.object({
+    kind: z.literal("candidate"),
+    files: filesSchema,
+    summary: z.string().min(1).max(2000),
+  }),
+  z
+    .object({
+      kind: z.literal("review"),
+      approved: z.boolean(),
+      diagnostics: z
+        .array(
+          z.object({
+            stage: z.enum(["files", "build", "preview", "review"]),
+            message: z.string().min(1).max(4000),
+            path: z.string().optional(),
+            line: z.number().int().positive().optional(),
+          }),
+        )
+        .max(30),
+    })
+    .refine((value) => value.approved || value.diagnostics.length > 0),
+]);
 
 export interface AgentRole {
   id: string;
   version: number;
-  capability: "generate" | "review";
+  capability: "plan" | "context" | "generate" | "review";
+  model?: ModelConfiguration;
+  tools?: string[];
   invoke(input: RoleInput): Promise<RoleOutput>;
+}
+
+export interface ModelConfiguration {
+  name?: string;
+  baseUrl?: string;
+  apiKeyEnv?: string;
 }
 
 export interface WorkflowDefinition {
   id: string;
   version: number;
-  roles: { generate: VersionRef; review: VersionRef };
+  roles: { plan?: VersionRef; generate: VersionRef; review: VersionRef };
+  preparation?: VersionRef[];
   maxRepairs: number;
 }
 

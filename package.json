@@ -13,15 +13,24 @@
     "typecheck": "tsc --noEmit",
     "test:smoke": "node --import tsx scripts/smoke.ts",
     "test:runs": "node --import tsx scripts/runs-smoke.ts",
+    "test:agent": "node --env-file=.env.local --import tsx scripts/agent-smoke.ts",
+    "test:followup": "node --env-file=.env.local --import tsx scripts/agent-followup-smoke.ts",
+    "test:admin": "node --env-file=.env.local --import tsx scripts/admin-smoke.ts",
+    "test:extensions": "node --env-file=.env.local --import tsx scripts/extensions-smoke.ts",
     "test": "node --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@langchain/core": "^1.5.2",
     "@langchain/langgraph": "^1.7.7",
+    "@monaco-editor/react": "^4.7.0",
+    "monaco-editor": "^0.53.0",
     "next": "^16.5.1",
+    "parse5": "^8.1.1",
     "pg": "^8.16.3",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.2",
     "zod": "^4.0.0"
   },
   "devDependencies": {
@@ -30,7 +39,6 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "playwright": "^1.56.0",
-    "tsx": "^4.20.0",
-    "typescript": "^5.9.0"
+    "tsx": "^4.20.0"
   }
 }

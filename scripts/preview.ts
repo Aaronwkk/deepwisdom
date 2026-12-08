@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { readArtifactFile } from "../src/preview/artifacts";
 import { validPreviewSignature } from "../src/preview/urls";
+import { selectionBridge } from "../src/preview/bridge";
 
 const contentTypes: Record<string, string> = {
   html: "text/html; charset=utf-8",
@@ -52,7 +53,13 @@ const server = createServer(async (request, response) => {
       "Content-Type",
       contentTypes[filename.split(".").pop()!] ?? "text/plain; charset=utf-8",
     );
-    response.writeHead(200).end(file.content);
+    response
+      .writeHead(200)
+      .end(
+        filename === "index.html"
+          ? file.content + selectionBridge(token)
+          : file.content,
+      );
   } catch (error) {
     console.error(
       error instanceof Error ? error.message : "Preview request failed",
