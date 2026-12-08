@@ -1,6 +1,6 @@
 # Atoms Demo 技术方案
 
-本方案面向面试挑战，采用 **Next.js App Router + TypeScript LangGraph + PostgreSQL（含 pgvector）+ Monaco Editor + 隔离网页预览**。Next.js 提供工作台和 API，LangGraph 用一个 Agent 编排生成、验证和限次修复。首版生成 HTML、CSS 和 JavaScript，工作台后续可接入 React + Vite 项目模板。范围和现场演示目标见前一份文档。 [面试挑战拆解](./Atoms%20Demo%20面试挑战拆解.md)
+本方案面向面试挑战，采用 **Next.js App Router + TypeScript LangGraph + PostgreSQL（含 pgvector）+ Monaco Editor + 隔离网页预览**。第一阶段交付可扩展的工作台主框架、基于角色的多 Agent 协作、Skills Router、模板目录和超级管理员后台。用原生 HTML/CSS/JS 和受限 React + Vite 验证两个技术栈能走同一条生成与交付链路。 [可扩展架构设计](./Atoms%20可扩展架构设计.md) · [面试挑战拆解](./Atoms%20Demo%20面试挑战拆解.md)
 
 ## 1. Atoms 能力与方案选型
 
@@ -8,12 +8,12 @@ Atoms 的公开资料可以确认交互行为，本地 `1.md` 补充了一次 De
 
 | 对标能力 | Atoms 的公开或案例表现 | Demo 的实现 |
 | --- | --- | --- |
-| 自然语言构建 | 项目聊天显示任务、工具活动和版本交付，团队模式可将任务交给专家。 | 一个 LangGraph 图，读取基线、生成候选文件、检查运行结果、按错误修复一次。对话区显示实际阶段。 [项目聊天](https://help.atoms.dev/zh/articles/12129550-project-chat) |
+| 自然语言构建 | 项目聊天显示任务、工具活动和版本交付，团队模式可将任务交给专家。 | LangGraph 在一个任务内调度生成和审查角色。对话区显示实际角色与执行阶段。 [项目聊天](https://help.atoms.dev/zh/articles/12129550-project-chat) |
 | 代码编辑 | 文件树、代码编辑、差异查看、选择文件加入聊天、保存并提交编辑会话、下载源码。 | 文件树 + Monaco Editor + Monaco Diff，提供工作草稿和「应用到预览」。手工修改与 Agent 生成共用候选验证和版本提交逻辑。 [代码和文件](https://help.atoms.dev/zh/articles/12129559-code-and-files) |
-| 可视化编辑 | 在预览中点选元素，设置属性或提交提示词，可临时预览和批量提交草稿。 | 首版做设备尺寸切换。后续用预览桥接脚本提供点选，先完成单元素修改，再做批量草稿和 Theme。 [可视化编辑与预览](https://help.atoms.dev/zh/articles/12129553-design-and-preview) |
+| 可视化编辑 | 在预览中点选元素，设置属性或提交提示词，可临时预览和批量提交草稿。 | 首版用预览桥接脚本支持点选单个文本元素并提交修改。设备尺寸切换、批量草稿和 Theme 可后续扩展。 [可视化编辑与预览](https://help.atoms.dev/zh/articles/12129553-design-and-preview) |
 | 验证和修复 | 本地记录描述了一次 lint 与 build 通过、开发预览仍白屏，修复后重新截图验证的过程。 | 检查文件结构和语法，再用 Playwright 打开候选预览，读取页面启动错误。验证失败时保留上一版。 [本地构建记录](./1.md) |
 | 项目历史和发布 | 可查看旧版、恢复或克隆。工作版本修改后，通过独立操作更新线上地址。 | 成功版本用不可变快照。先做版本记录、差异和源码导出，再按需增加恢复和独立发布指针。 [项目历史记录](https://help.atoms.dev/zh/articles/12129557-project-history) · [发布项目](https://help.atoms.dev/zh/articles/12129577-publish-your-project) |
-| 云能力和团队扩展 | 官方提供认证、数据库、存储、支付、外部连接器，以及调研和增长角色。 | 面试版本聚焦可运行的前端应用。需要扩展时再接固定后端模板或外部服务，并根据任务分工引入子图。 [Atoms Cloud](https://help.atoms.dev/zh/articles/12129561-atoms-cloud) · [AI 智能体](https://atoms.dev/zh/ai-agents) |
+| 云能力和团队扩展 | 官方提供认证、数据库、存储、支付、外部连接器，以及调研和增长角色。 | 首版通过角色和工作流注册扩展分工，通过模板和运行器注册扩展技术栈。生成应用的云能力按后续场景接入。 [Atoms Cloud](https://help.atoms.dev/zh/articles/12129561-atoms-cloud) · [AI 智能体](https://atoms.dev/zh/ai-agents) |
 
 ## 2. 总体架构
 
@@ -24,10 +24,14 @@ Atoms 的公开资料可以确认交互行为，本地 `1.md` 补充了一次 De
 ```mermaid
 flowchart LR
     Browser[浏览器工作台] --> Next[Next.js API]
-    Next --> DB[(PostgreSQL 项目与任务)]
+    Admin[超级管理员后台] --> Next
+    Next --> DB[(PostgreSQL 项目、任务、Skills 与模板)]
     Worker[Node.js Worker] --> DB
-    Worker --> Graph[LangGraph 单 Agent]
-    Graph --> Model[模型 API]
+    Worker --> Graph[LangGraph 工作流]
+    Graph --> Router[Skills Router]
+    Router --> DB
+    Graph --> Roles[已注册 Agent 角色]
+    Roles --> Model[模型 API]
     Graph --> Artifacts[候选与版本产物]
     Graph --> Check[Playwright 验证]
     Browser -->|iframe| Preview[独立预览源]
@@ -38,22 +42,24 @@ flowchart LR
 
 - **工作台。** `/projects/[id]` 包含对话、进度、预览、文件与 Diff。用客户端组件管理编辑器、快捷键、SSE 和 iframe。模型密钥、文件校验以及版本写入在服务端处理。
 - **任务执行层。** API 把任务写成 `queued` 并返回任务 ID。worker 领取任务，把阶段与结果落库。浏览器关闭或 SSE 断线时，worker 继续处理；进程重启后的恢复规则见第 7 节。
+- **扩展目录与后台。** `/admin` 管理 Skills 和模板。服务端以已验证会话中的用户 ID 匹配固定的超级管理员配置。运行器、Agent 角色和工作流通过代码注册。 [可扩展架构设计](./Atoms%20可扩展架构设计.md)
 - **项目和预览。** 项目文件是可编辑源码，预览产物是为浏览器准备的文件集合。浏览器按版本加载产物，同一个产物也供 Playwright 验证。项目存储负责版本提交，预览服务负责读取产物。
 
 ## 3. LangGraph 如何执行生成与修复
 
-首版用 LangGraph.js `StateGraph` 组织节点，由同一个模型执行 `generate` 和 `repair`。读取文件、应用候选、校验和提交由确定性的节点执行。对于首建和续改，都由模型返回小项目的完整文件集合，服务端计算文件差异。大项目再改为按需读文件和结构化补丁。
+首版用 LangGraph.js `StateGraph` 调用已注册的 Agent 角色。生成与审查是验证协作的示例角色，各有独立输入输出和角色 Skill。读取文件、应用候选、构建验证和提交由确定性的节点执行。首建和续改都可返回小项目的完整文件集合，服务端计算文件差异。 [角色契约与路由设计](./Atoms%20可扩展架构设计.md)
 
 | 节点 | 输入和产出 | 执行规则 |
 | --- | --- | --- |
-| `loadContext` | 读取 `baseVersionId` 对应的文件、用户需求、最近几轮已应用的变更摘要、显式选中的文件或代码段。 | 任务创建时固定基线。先向模型传完整小项目，项目扩大后按入口、依赖和用户选择裁剪上下文。 |
-| `generate` | 模型返回 `summary` 和 `files`，每项含 `path` 和 `content`。 | 用 schema 校验结构。首版文件集合固定为 `index.html`、`styles.css`、`app.js`。验证唯一文件名、编码、单文件和总大小。 |
+| `loadContext` | 读取 `baseVersionId` 对应的文件、用户需求、已应用的变更摘要、用户选区和项目模板。 | 任务创建时固定基线。worker 在首个角色执行前保存模板、角色、工作流和 Skill 的版本快照。 |
+| `generate` | 生成角色返回 `summary` 和 `files`，每项含 `path` 和 `content`。 | 用 schema 和模板规则校验结构、路径、编码、单文件和总大小。 |
+| `review` | 审查角色读取候选与用户目标，输出结论和可定位的问题。 | 审查通过后构建。可修正的问题进入修复。 |
 | `buildCandidate` | 将完整候选文件打包成不可变预览产物。 | 每次尝试独立标识，候选路径与已交付版本隔离。手工改动也从这个节点进入。 |
 | `verify` | 检查入口、CSS 和 JS 语法、加载预览并产生诊断。 | 错误包含阶段、文件和可用行号。项目有指定验收步骤时才执行对应交互测试。 |
-| `repair` | 将候选文件和精简诊断交给同一个模型修复。 | 自动修复最多一次。模型可修正的文件或启动错误进入此分支，模型凭证无效、基础设施故障或基线冲突直接返回失败。 |
+| `repair` | 将候选文件与审查或运行诊断交给生成角色修复。 | 自动修复最多一次，再走审查、构建和验证。模型凭证无效、基础设施故障或基线冲突直接返回失败。 |
 | `commitVersion` | 保存文件集合、预览产物引用和变更摘要。 | 事务内比较当前版本与基线，一致才更新版本指针。失败或过期任务的候选产物进入清理。 |
 
-图状态保留 `runId`、`projectId`、`baseVersionId`、请求、候选引用、诊断和修复次数。项目文件、任务状态及用户可见事件随业务事务持久化。首版可从固定基线重新执行任务；需要精确恢复到某个图节点时，再引入 LangGraph checkpointer，并用 `runId` 关联图执行与业务记录。恢复前仍要验证任务有效、基线可写和提交动作幂等。
+图状态保留 `runId`、`projectId`、`baseVersionId`、执行快照引用、请求、候选引用、诊断和修复次数。项目文件、任务状态及用户可见事件随业务事务持久化。首版可从当前基线发起新的重试任务。需要精确恢复到某个图节点时，再引入 LangGraph checkpointer，并用 `runId` 关联图执行与业务记录。恢复前仍要验证任务有效、基线可写和提交动作幂等。
 
 进度卡片来自节点开始、完成和失败事件。可显示「读取了 3 个文件」「正在验证预览」「修复了一处脚本启动错误」等执行摘要。日志记录阶段耗时、模型用量、修复次数和失败类别，敏感值在记录前脱敏。
 
@@ -75,7 +81,7 @@ Monaco 作为 Next.js 客户端组件动态加载。文件树按项目文件路�
 
 ### 元素点选和结构化修改
 
-后续在预览模板里嵌入受控桥接脚本，通过 `postMessage` 传回选中元素的稳定标识、边界、可编辑属性和当前版本。父页面校验 iframe 来源窗口、预览会话标识和消息格式，接受选择和预览状态事件。首版视觉编辑可限定文本、颜色和间距三类属性。
+首版在预览产物里嵌入受控桥接脚本，通过 `postMessage` 传回选中元素的稳定标识、边界和当前版本。父页面校验 iframe 来源窗口、预览会话标识和消息格式，接受选择和预览状态事件。首版只修改单个文本元素。
 
 初次生成时为可编辑元素写入稳定的 `data-edit-id`。局部变更以 `versionId + elementId + 属性变更` 带给 Agent 或确定性的编辑工具。局部反馈可先在 iframe 内应用临时样式，请求提交后仍走候选验证和版本提交。收到过期版本或找不到元素时提示重新选择。跨页面主题可将调色板、字体、间距统一为模板 CSS 变量，通过同样的版本流程应用。 [Atoms 可视化编辑与预览](https://help.atoms.dev/zh/articles/12129553-design-and-preview)
 
@@ -83,7 +89,7 @@ Monaco 作为 Next.js 客户端组件动态加载。文件树按项目文件路�
 
 | 层级 | 首版设计 | 何时演进 |
 | --- | --- | --- |
-| 预览产物 | 预览服务按产物标识提供 HTML、CSS、JS。解析并重建 HTML，固定样式和经典脚本入口。iframe 使用 `sandbox="allow-scripts"`，在独立源上运行。 | 需要多文件组件和 npm 包时，加入固定依赖的 React + Vite 模板及隔离构建环境。Vite 输出静态产物，工作台继续走同一预览接口。 |
+| 预览产物 | 按模板选择静态运行器或隔离的受限 React + Vite 运行器。两者都交付静态产物。iframe 使用 `sandbox="allow-scripts"`，在独立源上运行。 | 新的输出格式或技术栈使用已定义的模板、运行器与预览契约接入。 |
 | 访问边界 | 预览使用短时、限定单产物的访问地址，静态资源沿同一地址范围加载。预览服务独立于工作台登录态。通过 CSP 限制连接、脚本与资源来源，默认使用模板内资源。 | 用户需要外部资产或云服务时，再显式定义可用服务及连接范围。 |
 | 启动验证 | Playwright 打开与工作台等价的 iframe 预览容器，检查文档加载、应用根节点、首次 JS 异常、必要资源请求和超时。通用检查标记为「可启动」。 | 为固定演示场景增加语义和交互断言。更复杂的应用可按项目保留关键路径测试、截图和运行日志。 |
 | 运行数据 | 示例应用运行状态放在内存。工作台保存的是项目源码和版本。切换版本时重新加载应用，运行数据会随预览重置。 | 用户需要跨刷新保存时，为生成应用提供独立存储，再定义迁移与恢复策略。 |
@@ -91,23 +97,23 @@ Monaco 作为 Next.js 客户端组件动态加载。文件树按项目文件路�
 
 预览脚本需要在沙箱里保留错误位置时，可以为固定脚本入口使用匿名跨源加载，并仅为签名静态资源提供所需的 CORS 响应头。访问地址在查看旧版或过期后重新签发。验证端将页面崩溃、资源加载失败和脚本异常归到不同错误类别，供修复和验收判断。
 
-受限 React 构建是运行器升级，需要单独处理编译超时、资源配额和依赖缓存。构建进程与应用服务分离，校验读取生成文件和固定模板。本地记录中的 Vite 开发预览白屏说明了构建产物通过检查以后仍需要在实际预览环境打开页面。 [本地构建记录](./1.md)
+受限 React 运行器使用固定依赖，在与应用服务隔离的构建环境中读取生成文件和模板，设定编译超时与资源配额。本地记录中的 Vite 开发预览白屏说明了构建产物通过检查以后仍需要在实际预览环境打开页面。 [本地构建记录](./1.md)
 
 ## 6. 最小数据模型与接口
 
 | 表或记录 | 关键字段 | 用途 |
 | --- | --- | --- |
-| `projects` | `id`、`head_version_id` | 当前工作版本。增加独立发布时引入 `published_version_id`。 |
-| `versions` | `id`、`project_id`、`parent_id`、`source_run_id`、`source_files`、`artifact_id`、`summary` | 保存不可变文件快照、变更关系及预览。小项目的文件集合用 PostgreSQL 的 `jsonb` 保存。 |
+| `projects` | `id`、`head_version_id`、`template_version_id` | 当前工作版本和创建项目时绑定的模板版本。 |
+| `versions` | `id`、`project_id`、`parent_id`、`source_run_id`、`source_files`、`artifact_id`、`summary`、`template_version_id` | 保存不可变文件快照、变更关系、预览和使用的模板版本。小项目的文件集合用 PostgreSQL 的 `jsonb` 保存。 |
 | `drafts` | `project_id`、`base_version_id`、`revision`、`changed_files`、`updated_at` | 保存尚未应用的手工修改。单用户方案中每项目一份，持久化时用 `revision` 检查跨标签冲突。 |
-| `runs` | `id`、`project_id`、`base_version_id`、`request_id`、`kind`、`request_payload`、`status`、`error_code`、`result_version_id` | 保存用户请求及运行结果。`kind` 区分 Agent 和代码编辑应用。`project_id + request_id` 去重。 |
+| `runs` | `id`、`project_id`、`base_version_id`、`request_id`、`kind`、`request_payload`、`status`、`error_code`、`result_version_id`、`execution_manifest` | 保存用户请求、执行快照及结果。`kind` 区分 Agent 和代码编辑应用。`project_id + request_id` 去重。 |
 | `run_events` | `run_id`、`seq`、`type`、`payload`、`created_at` | 记录执行进度。以 `run_id + seq` 排序与去重，支持断线回放。 |
 
 以下 API 是建议的契约，前端和 worker 可据此并行开发。
 
 | 接口 | 契约 |
 | --- | --- |
-| `POST /api/projects` | 创建空项目，返回 `projectId` 和可为空的 `headVersionId`。 |
+| `POST /api/projects` | 按指定或默认模板版本创建项目，返回 `projectId` 和可为空的 `headVersionId`。 |
 | `GET /api/projects/:id` | 返回当前版本、草稿和活动任务摘要，供页面首次加载或断线重建状态。 |
 | `PUT /api/projects/:id/draft` | 保存手工草稿，包含 `baseVersionId`、预期草稿 `revision` 和变更文件。基线或草稿版本过期时返回冲突。 |
 | `POST /api/projects/:id/runs` | 提交 `requestId`、`baseVersionId` 及任务类型。Agent 传需求。应用草稿时提交当前变更，或引用已保存的草稿 `revision`，在创建任务时冻结内容。返回 `202` 和 `runId`。重复 ID 且请求相同时返回原任务，不同请求返回冲突。 |
@@ -117,7 +123,7 @@ Monaco 作为 Next.js 客户端组件动态加载。文件树按项目文件路�
 | `GET /api/projects/:id/versions/:versionId` | 返回指定版本的文件与摘要，以及按需签发的预览地址。 |
 | `GET /api/projects/:id/versions/:versionId/export` | 下载指定版本的源码 ZIP，可作为后续能力。 |
 
-初始任务在 API 事务中校验项目基线并创建运行记录。SSE 通过持久事件读取进度，从 `Last-Event-ID` 或初始查询游标继续，空闲时发送心跳。页面刷新可先读项目和运行状态，再订阅活动任务。版本提交和终止事件在一个事务内写入，确保重连后得到一致结果。
+初始任务在 API 事务中校验项目基线并创建运行记录。SSE 通过持久事件读取进度，从 `Last-Event-ID` 或初始查询游标继续，空闲时发送心跳。页面刷新可先读项目和运行状态，再订阅活动任务。版本提交和终止事件在一个事务内写入，确保重连后得到一致结果。 [Skills 和模板管理接口](./Atoms%20可扩展架构设计.md)
 
 ## 7. 一致性、失败恢复与验收
 
@@ -139,12 +145,12 @@ Monaco 作为 Next.js 客户端组件动态加载。文件树按项目文件路�
 
 ## 8. 开发顺序与交付边界
 
-针对 Editor 页的首版排期见下文链接。该排期把单个文本元素的点选修改纳入首版。 [Atoms Editor 首版开发计划](./Atoms%20Editor%20首版开发计划.md)
+第一阶段先贯通注册、路由、角色协作与版本提交，再完成工作台的三个编辑入口和管理员管理流程。 [Atoms Editor 首版开发计划](./Atoms%20Editor%20首版开发计划.md)
 
 | 阶段 | 交付内容 | 完成标准 |
 | --- | --- | --- |
-| P0 | Next.js 工作台、模型接入、LangGraph、候选运行校验、SSE、版本保存和基础 Monaco 编辑 | 能完成首轮生成、操作预览、对话续改和一次失败恢复。用户也能切换三个文件、手工修改并应用到预览。 |
+| P0 | 工作台、Skills Router、模板、运行器、管理员页面、多 Agent 角色和工作流注册、SSE、版本保存、基础 Monaco 与单元素点选 | 两种技术栈共用同一条交付链路。能演示角色交接、对话续改、手工修改、点选修改、权限检查和失败恢复。 |
 | P1 | Diff、草稿持久化、版本查看、代码选区加入聊天 | 刷新后能继续编辑草稿，回看前一版并比较差异，能将选中的代码作为续改上下文。 |
-| P2 | 元素点选、Theme、ZIP 导出、公开发布或 React 模板 | 按演示时间选一项做完整。代码编辑走通后，元素点选是最直接呼应 Atoms Editor 体验的扩展。 |
+| P2 | Theme、ZIP 导出、公开发布或更多技术栈与角色 | 按用户场景扩展并用对应模板、运行器或角色验收。 |
 
 项目可按 `app/`、`components/workspace/`、`src/agent/`、`src/projects/`、`src/preview/` 和 `scripts/` 组织。README 提供模型凭证和 `DATABASE_URL` 的配置方式、本地运行步骤、数据库迁移命令、生成模板的限制、演示输入与故障测试步骤。本地用支持 pgvector 的 PostgreSQL 实例，初始化时执行 `CREATE EXTENSION IF NOT EXISTS vector`。该方案是设计稿，接口、SDK 接入和运行时行为待实现后按上表验收。 [Next.js Route Handlers](https://nextjs.org/docs/app/getting-started/route-handlers) · [LangGraph JavaScript 文档](https://docs.langchain.com/oss/javascript/langgraph/overview) · [Monaco Editor](https://microsoft.github.io/monaco-editor/)
