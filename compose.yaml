@@ -1,0 +1,19 @@
+services:
+  database:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: atoms
+      POSTGRES_PASSWORD: atoms-local
+      POSTGRES_DB: atoms_editor
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U atoms -d atoms_editor"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  database:

@@ -1,0 +1,108 @@
+import { randomUUID } from "node:crypto";
+import { database, transaction } from "../db/client";
+import { getTemplate, listTemplates } from "../catalog/repository";
+import { runners } from "../core/extensions";
+import { discardArtifact } from "../preview/artifacts";
+import { previewUrl } from "../preview/urls";
+import { HttpError } from "../http/errors";
+import type { SourceFile } from "../core/contracts";
+
+export interface ProjectView {
+  id: string;
+  name: string;
+  templateName: string;
+  headVersionId: string;
+  summary: string;
+  files: SourceFile[];
+  previewUrl: string;
+}
+
+export async function createProject(
+  name: string,
+  templateId: string,
+): Promise<string> {
+  const template = (await listTemplates()).find(
+    (item) => item.id === templateId,
+  );
+  if (!template) throw new HttpError(400, "请选择已发布的模板。");
+  const runner = runners.resolve(template.runner);
+  if (runner.stackId !== template.stackId)
+    throw new HttpError(400, "模板与运行器不兼容。");
+  const result = await runner.build(template, template.files);
+  if (result.diagnostics.length)
+    throw new HttpError(422, result.diagnostics[0].message);
+  const projectId = randomUUID();
+  const versionId = randomUUID();
+  try {
+    await transaction(async (client) => {
+      // Recheck publication under lock, so concurrent retirement cannot create a new project.
+      const published = await client.query(
+        "SELECT 1 FROM catalog_items WHERE kind = 'template' AND id = $1 AND enabled AND published_version = $2 FOR SHARE",
+        [template.id, template.version],
+      );
+      if (!published.rowCount)
+        throw new HttpError(409, "模板版本已变更，请重新选择。");
+      await client.query(
+        "INSERT INTO projects(id, name, template_id, template_version) VALUES ($1, $2, $3, $4)",
+        [projectId, name, template.id, template.version],
+      );
+      await client.query(
+        `INSERT INTO versions(id, project_id, source_files, artifact_id, template_id, template_version, summary)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          versionId,
+          projectId,
+          JSON.stringify(template.files),
+          result.artifactId,
+          template.id,
+          template.version,
+          "从模板创建项目",
+        ],
+      );
+      await client.query(
+        "UPDATE projects SET head_version_id = $2 WHERE id = $1",
+        [projectId, versionId],
+      );
+    });
+  } catch (error) {
+    await discardArtifact(result.artifactId);
+    throw error;
+  }
+  return projectId;
+}
+
+export async function listProjects(): Promise<
+  { id: string; name: string; createdAt: string }[]
+> {
+  const result = await database().query(
+    "SELECT id, name, created_at FROM projects ORDER BY created_at DESC LIMIT 50",
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    createdAt: row.created_at.toISOString(),
+  }));
+}
+
+export async function getProject(id: string): Promise<ProjectView> {
+  const result = await database().query(
+    `SELECT p.*, v.source_files, v.artifact_id, v.summary FROM projects p
+     JOIN versions v ON v.project_id = p.id AND v.id = p.head_version_id WHERE p.id = $1`,
+    [id],
+  );
+  if (!result.rowCount) throw new HttpError(404, "项目不存在。");
+  const row = result.rows[0];
+  const template = await getTemplate({
+    id: row.template_id,
+    version: row.template_version,
+  });
+  return {
+    id: row.id,
+    name: row.name,
+    templateName: template.name,
+    headVersionId: row.head_version_id,
+    summary: row.summary,
+    files: row.source_files,
+    previewUrl: previewUrl(row.artifact_id),
+  };
+}
