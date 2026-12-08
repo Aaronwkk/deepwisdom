@@ -7,13 +7,17 @@
     "build": "next build",
     "start": "next start --hostname 127.0.0.1",
     "preview": "node --env-file=.env.local --import tsx scripts/preview.ts",
+    "worker": "node --env-file=.env.local --import tsx scripts/worker.ts",
     "db:migrate": "node --env-file=.env.local --import tsx scripts/migrate.ts",
     "db:seed": "node --env-file=.env.local --import tsx scripts/seed.ts",
     "typecheck": "tsc --noEmit",
     "test:smoke": "node --import tsx scripts/smoke.ts",
+    "test:runs": "node --import tsx scripts/runs-smoke.ts",
     "test": "node --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
+    "@langchain/core": "^1.5.2",
+    "@langchain/langgraph": "^1.7.7",
     "next": "^16.5.1",
     "pg": "^8.16.3",
     "react": "^19.2.0",

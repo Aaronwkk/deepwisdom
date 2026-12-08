@@ -20,17 +20,23 @@ npm run db:migrate
 npm run db:seed
 ```
 
-在两个终端分别运行预览服务和工作台。
+在三个终端分别运行预览服务、worker 和工作台。
 
 ```sh
 npm run preview
 ```
 
 ```sh
+npm run worker
+```
+
+```sh
 npm run dev
 ```
 
-打开 http://127.0.0.1:3000，填写项目名称并创建项目。当前已实现模板初始化、成功版本持久化、源码查看和独立预览。创建原生网页项目后，预览中可以新增岗位并按状态筛选。刷新或重新打开项目时从 PostgreSQL 读取成功版本。
+打开 http://127.0.0.1:3000，填写项目名称并创建项目。在左侧提交需求后，LangGraph 调用生成和审查两个角色，验证成功才更新预览。刷新或重新打开项目时从 PostgreSQL 读取成功版本及任务历史。
+
+在 `.env.local` 设置兼容 OpenAI 的 `MODEL_BASE_URL`、`MODEL_NAME` 和 `MODEL_API_KEY`。DeepSeek 使用官方地址 `https://api.deepseek.com`，本地联调采用 `deepseek-flash`。模型调用只发生在 worker，密钥留在环境文件中。
 
 ## 当前验证入口
 
@@ -39,6 +45,7 @@ npm run typecheck
 npm test
 npm run build
 npm run test:smoke
+npm run test:runs
 ```
 
 数据库迁移用事务与 advisory lock 串行执行，重复运行会跳过已应用的文件。模板与 Skill 种子也支持重复运行。已发布目录版本由数据库触发器保护，修改时创建新版本。
@@ -55,4 +62,4 @@ npm run test:smoke
 - `src/core/extensions.ts` 注册可执行实现，`src/skills/router.ts` 按技术栈、任务与角色匹配版本。
 - `migrations/` 保存数据库迁移，`scripts/seed.ts` 发布内置模板与 Skill。
 
-多 Agent worker、管理页、React 运行器、Monaco 编辑及点选修改按开发计划继续实现，完成状态以各项实际验收为准。
+第二里程碑已通过真实 DeepSeek 验证，生成和独立审查后交付新标题，浏览器确认原有新增岗位功能可用。任务验收覆盖并发请求去重、同 ID 不同请求冲突、失败候选保护、事件回放、成功重试和旧基线拒绝。管理页、React 运行器、Monaco 编辑及点选修改继续按计划实现。

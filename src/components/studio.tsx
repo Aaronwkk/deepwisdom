@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ProjectView } from "../projects/repository";
+import type { RunEvent, RunView } from "../runs/contracts";
 
 type TemplateOption = { id: string; name: string; description: string };
 type ProjectSummary = { id: string; name: string };
@@ -24,6 +25,21 @@ export function Studio({ projectId }: { projectId?: string }) {
   const [filePath, setFilePath] = useState("index.html");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [runs, setRuns] = useState<RunView[]>([]);
+  const [request, setRequest] = useState("");
+  const [events, setEvents] = useState<RunEvent[]>([]);
+  const activeRun = runs.find(
+    (run) => run.status === "queued" || run.status === "running",
+  );
+
+  const loadRuns = useCallback(async () => {
+    if (!projectId) return;
+    setRuns(
+      await fetch(`/api/projects/${projectId}/runs`).then(
+        readResponse<RunView[]>,
+      ),
+    );
+  }, [projectId]);
 
   const loadProject = useCallback(async () => {
     if (!projectId) return;
@@ -55,7 +71,66 @@ export function Studio({ projectId }: { projectId?: string }) {
 
   useEffect(() => {
     loadProject().catch((reason: Error) => setError(reason.message));
-  }, [loadProject]);
+    loadRuns().catch((reason: Error) => setError(reason.message));
+  }, [loadProject, loadRuns]);
+
+  useEffect(() => {
+    if (!activeRun) return;
+    setEvents([]);
+    const source = new EventSource(`/api/runs/${activeRun.id}/events`);
+    function onEvent(raw: Event) {
+      const event = raw as MessageEvent<string>;
+      const seq = Number(event.lastEventId);
+      const payload = JSON.parse(event.data) as RunEvent["payload"];
+      setEvents((previous) =>
+        previous.some((item) => item.seq === seq)
+          ? previous
+          : [...previous, { seq, type: event.type, payload }],
+      );
+      if (event.type === "version_committed" || event.type === "failed") {
+        source.close();
+        Promise.all([loadProject(), loadRuns()]).catch((reason: Error) =>
+          setError(reason.message),
+        );
+      }
+    }
+    for (const type of [
+      "queued",
+      "stage_started",
+      "stage_completed",
+      "repair_requested",
+      "version_committed",
+      "failed",
+    ]) {
+      source.addEventListener(type, onEvent);
+    }
+    return () => source.close();
+  }, [activeRun?.id, loadProject, loadRuns]);
+
+  async function submitRequest(event: React.FormEvent) {
+    event.preventDefault();
+    if (!project) return;
+    setBusy(true);
+    setError("");
+    try {
+      await fetch(`/api/projects/${project.id}/runs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "generate",
+          requestId: crypto.randomUUID(),
+          baseVersionId: project.headVersionId,
+          request,
+        }),
+      }).then(readResponse<{ runId: string }>);
+      setRequest("");
+      await loadRuns();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "提交失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function create(event: React.FormEvent) {
     event.preventDefault();
@@ -210,6 +285,58 @@ export function Studio({ projectId }: { projectId?: string }) {
                   </div>
                 </div>
               )}
+              <div className="run-history" aria-live="polite">
+                {[...runs].reverse().map((run) => (
+                  <article className="run-card" key={run.id}>
+                    <p className="run-request">{run.request}</p>
+                    <p
+                      className={
+                        run.status === "failed"
+                          ? "run-status failed"
+                          : "run-status"
+                      }
+                    >
+                      {
+                        {
+                          queued: "等待执行",
+                          running: "正在构建",
+                          succeeded: "已交付新版本",
+                          failed: "任务失败，可重新提交",
+                        }[run.status]
+                      }
+                    </p>
+                  </article>
+                ))}
+                {!!events.length && (
+                  <ol className="run-events">
+                    {events
+                      .filter((event) => event.type !== "stage_completed")
+                      .map((event) => (
+                        <li key={event.seq}>
+                          <span>{event.payload.roleId}</span>
+                          {event.payload.message}
+                        </li>
+                      ))}
+                  </ol>
+                )}
+              </div>
+              <form className="request-form" onSubmit={submitRequest}>
+                <label htmlFor="request">你想构建或修改什么？</label>
+                <textarea
+                  id="request"
+                  value={request}
+                  onChange={(event) => setRequest(event.target.value)}
+                  placeholder="描述你的应用，或对当前版本提出修改…"
+                  maxLength={12000}
+                  required
+                />
+                <button
+                  className="primary"
+                  disabled={!project || busy || !!activeRun || !request.trim()}
+                >
+                  {activeRun ? "正在处理…" : "发送需求 ↗"}
+                </button>
+              </form>
             </aside>
             <div className="editor-content">
               <div className="editor-toolbar">
