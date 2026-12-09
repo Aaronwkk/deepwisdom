@@ -26,7 +26,7 @@ export class AgentError extends Error {
 }
 
 export async function reviewCandidate(input: RoleInput): Promise<RoleOutput> {
-  const MODEL_API_KEY = process.env[input.model?.apiKeyEnv ?? "MODEL_API_KEY"];
+  const MODEL_API_KEY = input.model?.apiKey ?? process.env[input.model?.apiKeyEnv ?? "MODEL_API_KEY"];
   const MODEL_NAME = input.model?.name ?? process.env.MODEL_NAME;
   const MODEL_BASE_URL = input.model?.baseUrl ?? process.env.MODEL_BASE_URL;
   if (!MODEL_API_KEY || !MODEL_NAME || !MODEL_BASE_URL) {

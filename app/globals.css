@@ -118,14 +118,6 @@ a:focus-visible {
   color: var(--muted);
   padding: 0 12px;
 }
-.sidebar-footer {
-  margin-top: auto;
-  padding: 28px 8px 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 11px;
-}
 .avatar {
   display: grid;
   place-items: center;
@@ -135,12 +127,6 @@ a:focus-visible {
   border-radius: 50%;
   background: #e7ecd9;
   font-size: 10px;
-}
-.sidebar-footer small {
-  display: block;
-  color: var(--muted);
-  font-size: 9px;
-  margin-top: 4px;
 }
 .main {
   flex: 1;
@@ -158,11 +144,6 @@ a:focus-visible {
 .breadcrumb {
   color: #97a096;
   margin-left: 10px;
-}
-.workspace-label {
-  color: #98a094;
-  font-size: 10px;
-  letter-spacing: 0.05em;
 }
 .welcome {
   max-width: 850px;
@@ -486,16 +467,12 @@ a:focus-visible {
   .brand-suffix,
   .nav-label,
   .nav-empty,
-  .sidebar-footer,
   .project-link {
     display: none;
   }
   .topbar {
     padding: 0 18px;
     height: 60px;
-  }
-  .workspace-label {
-    display: none;
   }
   .welcome {
     padding: 0 24px;
@@ -1006,6 +983,64 @@ a:focus-visible {
   white-space: nowrap;
   font-size: 11px;
   color: var(--muted);
+}
+.workspace-menu {
+  position: relative;
+}
+.workspace-menu-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 3px 9px 3px 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+}
+.workspace-menu-trigger:hover,
+.workspace-menu-trigger[aria-expanded="true"] {
+  background: var(--soft);
+}
+.workspace-menu-links {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 10;
+  min-width: 160px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  box-shadow: 0 6px 20px #273d331a;
+}
+.workspace-menu-links a {
+  display: block;
+  padding: 10px;
+  border-radius: 4px;
+}
+.workspace-menu-links a:hover {
+  background: var(--soft);
+}
+.model-page {
+  max-width: 680px;
+}
+.model-form {
+  margin-top: 24px;
+}
+.model-form h2 {
+  margin: 0 0 22px;
+  font-size: 18px;
+  font-weight: 500;
+}
+@media (max-width: 560px) {
+  .workspace-actions {
+    gap: 10px;
+  }
+  .is-editor .workspace-menu-label {
+    display: none;
+  }
 }
 .panel-divider {
   width: 5px;

@@ -84,7 +84,7 @@ export async function executeGraph(
         const result = await stage(role.capability === "plan" ? "plan" : "handoff", async (onModelCall) =>
           roleOutputSchema.parse(await role.invoke({
             request, template: context.template, files: context.files,
-            model: role.model,
+            model: role.model ?? context.model,
             onModelCall,
               skills: context.skills[role.id] ?? [], diagnostics: [], signal,
             plan, context: roleContext, recentChanges: context.recentChanges, codeReference,
@@ -117,7 +117,7 @@ export async function executeGraph(
               request,
               template: context.template,
               files: state.files,
-              model: role.model,
+              model: role.model ?? context.model,
               onModelCall,
               skills: context.skills[role.id],
               diagnostics: state.diagnostics,
@@ -168,7 +168,7 @@ export async function executeGraph(
               request,
               template: context.template,
               files: state.files,
-              model: role.model,
+              model: role.model ?? context.model,
               onModelCall,
               skills: context.skills[role.id],
               diagnostics: [],

@@ -12,6 +12,7 @@ import { routeSkills } from "../skills/router";
 import { runRequestSchema } from "../runs/contracts";
 import { AgentError } from "./model";
 import { designWorkflow, followupWorkflow } from "./roles";
+import { configuredModel } from "./model-settings";
 
 async function loadRecentChanges(
   client: PoolClient,
@@ -132,6 +133,7 @@ export async function loadRunContext(
       runner,
       workflow,
       preparation,
+      model: request.kind === "generate" ? await configuredModel(client) : undefined,
       skills: routed,
       recentChanges: request.kind === "generate"
         ? await loadRecentChanges(client, row.project_id, row.base_version_id)

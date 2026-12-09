@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ProjectFiles } from "./project-files";
+import { WorkspaceMenu } from "./workspace-menu";
 import { EventList, RunDetails } from "./run-details";
 import { isWritablePath } from "../projects/paths";
 import type { ProjectView, VersionSummary, VersionView } from "../projects/repository";
@@ -385,14 +386,6 @@ export function Studio({ projectId }: { projectId?: string }) {
           <span className="brand-suffix">studio</span>
         </a>
         <p className="nav-label">工作空间</p>
-        <a className="project-link" href="/platform/skills">
-          平台 Skills
-        </a>
-        {isAdmin && (
-          <a className="project-link" href="/admin">
-            管理 Skills 与模板
-          </a>
-        )}
         <nav aria-label="最近项目">
           {projects.map((item) => (
             <a
@@ -410,12 +403,6 @@ export function Studio({ projectId }: { projectId?: string }) {
             <p className="nav-empty">你的项目会保存在这里</p>
           )}
         </nav>
-        <div className="sidebar-footer">
-          <span className="avatar">我</span>
-          <div>
-            个人工作空间<small>让想法开始生长</small>
-          </div>
-        </div>
       </aside>
 
       <main className="main">
@@ -429,20 +416,20 @@ export function Studio({ projectId }: { projectId?: string }) {
             {project?.name ?? "工作空间"}
             <span className="breadcrumb"> / {project ? "编辑器" : "概览"}</span>
           </span>
-          {projectId ? (
-            <div className="workspace-actions">
-              <Link className="subtle" href="/">＋ 创建项目</Link>
-              <button
-                className="subtle"
-                onClick={() => setChatVisible(!chatVisible)}
-              >
-                {chatVisible ? "收起对话" : "展开对话"}
-              </button>
-              {isAdmin && <a href="/admin">管理</a>}
-            </div>
-          ) : (
-            <a className="workspace-label" href="/platform/skills">平台 Skills</a>
-          )}
+          <div className="workspace-actions">
+            {projectId && (
+              <>
+                <Link className="subtle" href="/">＋ 创建项目</Link>
+                <button
+                  className="subtle"
+                  onClick={() => setChatVisible(!chatVisible)}
+                >
+                  {chatVisible ? "收起对话" : "展开对话"}
+                </button>
+              </>
+            )}
+            <WorkspaceMenu isAdmin={isAdmin} />
+          </div>
         </header>
         {error && (
           <div className="error-banner" role="alert">
