@@ -47,6 +47,9 @@ export interface RunEvent {
     roleId?: string;
     toolName?: string;
     details?: string;
+    durationMs?: number;
+    modelCalls?: number;
+    attempt?: number;
     message: string;
   };
 }

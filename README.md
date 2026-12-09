@@ -81,6 +81,8 @@ npm run test:agent
 npm run test:followup -- <project-id>
 ```
 
+交付和超时回归可用 `npm run test:acceptance`，脚本会输出验收项目 ID。用 `npm run eval:report -- <project-id>` 查看首次通过、修复后通过和失败统计，以及各角色耗时和调用次数。用 `npm run test:blog -- <博客项目 ID>` 复验「拾光札记」的标签筛选、阅读和返回。
+
 点选修改可通过 `node --env-file=.env.local --import tsx scripts/selection-smoke.ts <project-id>` 验收，检查工具循环完成修改后，目标文本之外的源码保持一致。
 
 2026-12-08 已实测自然语言生成预约应用、协调与工程角色交接、实际工具循环、独立审查和版本交付。浏览器验证了新增预约与状态筛选。继续对话增加日期排序后，原有新增和筛选功能仍可操作。扩展验收验证了替换注册角色、运行中发布 Skill 后保持版本快照和每任务只提交一次版本。其他检查以命令实际结果为准。

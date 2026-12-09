@@ -34,7 +34,7 @@ export async function coordinate(input: RoleInput): Promise<RoleOutput> {
     },
   ];
   for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await requestToolTurn(messages, tools, input.signal, input.model);
+    const response = await requestToolTurn(messages, tools, input.signal, input.model, input.onModelCall);
     const call = response.tool_calls?.find(
       (item) => item.function.name === "submit_plan",
     );

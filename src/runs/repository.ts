@@ -159,6 +159,18 @@ export async function failRun(id: string, code: string, message: string) {
       "UPDATE runs SET status = 'failed', error_code = $2, updated_at = now() WHERE id = $1 AND status = 'running' RETURNING id",
       [id, code],
     );
-    if (result.rowCount) await appendEvent(client, id, "failed", { message });
+    if (!result.rowCount) return;
+    const lastStage = await client.query<{ stage: string; roleId: string | null }>(
+      `SELECT payload->>'stage' AS stage, payload->>'roleId' AS "roleId"
+       FROM run_events WHERE run_id = $1 AND type = 'stage_started'
+       ORDER BY seq DESC LIMIT 1`,
+      [id],
+    );
+    const location = lastStage.rows[0];
+    await appendEvent(client, id, "failed", {
+      stage: location?.stage,
+      roleId: location?.roleId ?? undefined,
+      message,
+    });
   });
 }

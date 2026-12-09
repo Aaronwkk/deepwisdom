@@ -106,6 +106,7 @@ export interface RoleInput {
   codeReference?: CodeReference;
   context?: Record<string, unknown>;
   availableTools?: string[];
+  onModelCall?: () => void;
   emit?: (event: {
     type: string;
     message: string;

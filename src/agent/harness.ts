@@ -65,7 +65,7 @@ ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
   try {
     for (let turn = 0; turn < definition.maxTurns; turn++) {
       input.signal.throwIfAborted();
-      const response = await requestToolTurn(messages, schemas, input.signal, definition.model ?? input.model);
+      const response = await requestToolTurn(messages, schemas, input.signal, definition.model ?? input.model, input.onModelCall);
       messages.push({
         role: "assistant",
         content: response.content ?? null,

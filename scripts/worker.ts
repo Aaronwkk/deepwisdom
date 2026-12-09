@@ -1,9 +1,7 @@
 import { setTimeout } from "node:timers/promises";
 import { database, transaction } from "../src/db/client";
-import { appendEvent, failRun, recordEvent } from "../src/runs/repository";
-import { loadRunContext } from "../src/agent/context";
-import { executeGraph } from "../src/agent/graph";
-import { AgentError } from "../src/agent/model";
+import { appendEvent, failRun } from "../src/runs/repository";
+import { executeRun } from "../src/agent/execute-run";
 
 const shutdown = new AbortController();
 process.once("SIGINT", () => shutdown.abort());
@@ -46,37 +44,9 @@ async function worker() {
         );
         continue;
       }
-      const deadline = AbortSignal.timeout(600_000);
-      try {
-        const context = await loadRunContext(id);
-        await recordEvent(id, "stage_completed", {
-          stage: "context",
-          message: "已固定模板、角色与 Skill 版本",
-        });
-        await executeGraph(
-          context,
-          AbortSignal.any([shutdown.signal, deadline]),
-        );
-        console.log(`Completed ${id}`);
-      } catch (error) {
-        const failure = deadline.aborted
-          ? new AgentError(
-              "RUN_TIMEOUT",
-              "任务达到 10 分钟执行上限。已保存的版本仍可打开，请缩小本轮需求后重试。",
-            )
-          : shutdown.signal.aborted
-            ? new AgentError(
-                "WORKER_RESTARTED",
-                "任务执行被中断，请重新提交。",
-              )
-            : error;
-        const code =
-          failure instanceof AgentError ? failure.code : "EXECUTION_FAILED";
-        const message =
-          failure instanceof Error ? failure.message : "任务执行失败。";
-        await failRun(id, code, message);
-        console.error(`Failed ${id}: ${code}`);
-      }
+      const errorCode = await executeRun(id, shutdown.signal, AbortSignal.timeout(600_000));
+      if (errorCode) console.error(`Failed ${id}: ${errorCode}`);
+      else console.log(`Completed ${id}`);
     }
   } finally {
     await lock.query("SELECT pg_advisory_unlock(81735402)").catch(() => {});

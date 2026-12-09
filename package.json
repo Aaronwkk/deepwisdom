@@ -16,6 +16,8 @@
     "test:agent": "node --env-file=.env.local --import tsx scripts/agent-smoke.ts",
     "test:followup": "node --env-file=.env.local --import tsx scripts/agent-followup-smoke.ts",
     "test:acceptance": "node --env-file=.env.local --import tsx scripts/agent-acceptance-smoke.ts",
+    "test:blog": "node --env-file=.env.local --import tsx scripts/agent-blog-smoke.ts",
+    "eval:report": "node --env-file=.env.local --import tsx scripts/agent-eval-report.ts",
     "test:admin": "node --env-file=.env.local --import tsx scripts/admin-smoke.ts",
     "test:extensions": "node --env-file=.env.local --import tsx scripts/extensions-smoke.ts",
     "test": "node --import tsx --test tests/*.test.ts"

@@ -32,6 +32,7 @@ export async function reviewCandidate(input: RoleInput): Promise<RoleOutput> {
   if (!MODEL_API_KEY || !MODEL_NAME || !MODEL_BASE_URL) {
     throw new AgentError("MODEL_NOT_CONFIGURED", "请配置模型服务。");
   }
+  input.onModelCall?.();
   const response = await fetch(
     `${MODEL_BASE_URL.replace(/\/$/, "")}/chat/completions`,
     {

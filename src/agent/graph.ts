@@ -39,7 +39,7 @@ export async function executeGraph(
   let committedArtifact = "";
   async function stage<T>(
     name: string,
-    action: () => Promise<T>,
+    action: (onModelCall: () => void) => Promise<T>,
     roleId?: string,
   ): Promise<T> {
     signal.throwIfAborted();
@@ -48,12 +48,28 @@ export async function executeGraph(
       roleId,
       message: stageLabel(name),
     });
-    const result = await action();
-    signal.throwIfAborted();
+    const start = performance.now();
+    let modelCalls = 0;
+    let result: T;
+    try {
+      result = await action(() => { modelCalls++; });
+      if (name !== "commit") signal.throwIfAborted();
+    } catch (error) {
+      await recordEvent(context.runId, "stage_failed", {
+        stage: name,
+        roleId,
+        durationMs: Math.round(performance.now() - start),
+        modelCalls,
+        message: `${stageLabel(name)}失败`,
+      });
+      throw error;
+    }
     if (name !== "commit") {
       await recordEvent(context.runId, "stage_completed", {
         stage: name,
         roleId,
+        durationMs: Math.round(performance.now() - start),
+        modelCalls,
         message: `${stageLabel(name)}完成`,
       });
     }
@@ -65,10 +81,11 @@ export async function executeGraph(
       const roleContext = { ...state.roleContext };
       for (const ref of context.preparation) {
         const role = roles.resolve(ref);
-        const result = await stage(role.capability === "plan" ? "plan" : "handoff", async () =>
+        const result = await stage(role.capability === "plan" ? "plan" : "handoff", async (onModelCall) =>
           roleOutputSchema.parse(await role.invoke({
             request, template: context.template, files: context.files,
             model: role.model,
+            onModelCall,
               skills: context.skills[role.id] ?? [], diagnostics: [], signal,
             plan, context: roleContext, recentChanges: context.recentChanges, codeReference,
             availableTools: roles.resolve(context.workflow.roles.generate).tools,
@@ -91,7 +108,7 @@ export async function executeGraph(
     .addNode("generate", (state) =>
       stage(
         "generate",
-        async () => {
+        async (onModelCall) => {
           const role = roles.resolve(context.workflow.roles.generate);
           if (role.capability !== "generate")
             throw new Error("Generator capability mismatch");
@@ -101,6 +118,7 @@ export async function executeGraph(
               template: context.template,
               files: state.files,
               model: role.model,
+              onModelCall,
               skills: context.skills[role.id],
               diagnostics: state.diagnostics,
               signal,
@@ -141,7 +159,7 @@ export async function executeGraph(
     .addNode("review", (state) =>
       stage(
         "review",
-        async () => {
+        async (onModelCall) => {
           const role = roles.resolve(context.workflow.roles.review);
           if (role.capability !== "review")
             throw new Error("Reviewer capability mismatch");
@@ -151,6 +169,7 @@ export async function executeGraph(
               template: context.template,
               files: state.files,
               model: role.model,
+              onModelCall,
               skills: context.skills[role.id],
               diagnostics: [],
               signal,
@@ -207,6 +226,7 @@ export async function executeGraph(
     .addNode("repair", async (state) => {
       await recordEvent(context.runId, "repair_requested", {
         stage: "repair",
+        attempt: state.repairs + 1,
         message: state.diagnostics.map((item) => item.message).join("\n"),
       });
       return { repairs: state.repairs + 1 };
