@@ -72,8 +72,30 @@ async function smoke() {
     requestId: randomUUID(),
   });
   assert.equal(stale.status, 409);
+  const file = final.files.find((item: { path: string }) => item.path === "app.js");
+  assert.ok(file);
+  const reference = {
+    versionId: final.headVersionId,
+    path: file.path,
+    lines: { start: 1, end: 1, text: file.content.split(/\r\n|\n|\r/)[0] },
+  };
+  for (const [codeReference, expected] of [
+    [{ ...reference, versionId: project.headVersionId }, 409],
+    [{ ...reference, path: "missing.js" }, 422],
+    [{ ...reference, lines: { ...reference.lines, text: "different text" } }, 422],
+    [{ ...reference, lines: { ...reference.lines, end: 200_001 } }, 422],
+  ] as const) {
+    const rejected = await json(path + "/runs", {
+      kind: "generate",
+      requestId: randomUUID(),
+      baseVersionId: final.headVersionId,
+      request: "基于引用修改代码",
+      codeReference,
+    });
+    assert.equal(rejected.status, expected);
+  }
   console.log(
-    "PASS concurrent idempotency, changed-payload conflict, failed candidate retention, event replay, retry and stale baseline",
+    "PASS idempotency, failed candidate retention, event replay, stale baseline and invalid code references",
   );
 }
 

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import dynamic from "next/dynamic";
 import type { SourceFile } from "../core/contracts";
+import type { CodeLocation } from "../projects/code-reference";
 
 const CodeEditor = dynamic(
   () => import("./code-editor").then((module) => module.CodeEditor),
@@ -47,6 +48,7 @@ export function ProjectFiles({
   writable,
   disabled,
   onChange,
+  onReference,
 }: {
   projectId: string;
   files: SourceFile[];
@@ -54,6 +56,7 @@ export function ProjectFiles({
   writable: (path: string) => boolean;
   disabled: boolean;
   onChange: (path: string, content: string) => void;
+  onReference?: (location: CodeLocation) => void;
 }) {
   const initial =
     files.find((file) => file.path === "src/App.tsx")?.path ??
@@ -176,6 +179,7 @@ export function ProjectFiles({
                 files={files}
                 readOnly={disabled || !writable(active)}
                 onChange={onChange}
+                onReference={onReference}
               />
             </div>
           </>

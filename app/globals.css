@@ -877,9 +877,22 @@ a:focus-visible {
   min-height: 0;
 }
 .monaco-container {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
   min-height: 0;
+}
+.monaco-content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.code-reference-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
 }
 .draft-toolbar {
   display: flex;

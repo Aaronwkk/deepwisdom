@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { filesSchema } from "../core/contracts";
+import { codeReferenceSchema } from "../projects/code-reference";
 
 export const runRequestSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -7,6 +8,7 @@ export const runRequestSchema = z.discriminatedUnion("kind", [
     requestId: z.uuid(),
     baseVersionId: z.uuid(),
     request: z.string().trim().min(1).max(12_000),
+    codeReference: codeReferenceSchema.optional(),
     selection: z
       .object({
         versionId: z.uuid(),

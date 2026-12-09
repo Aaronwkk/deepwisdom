@@ -4,6 +4,8 @@ import { database, transaction } from "../db/client";
 import { HttpError } from "../http/errors";
 import type { RunEvent, RunRequest, RunView } from "./contracts";
 import { locateSelectedText } from "../projects/selection";
+import { matchesCodeReference } from "../projects/code-reference";
+import type { SourceFile } from "../core/contracts";
 
 export async function appendEvent(
   client: PoolClient,
@@ -49,25 +51,29 @@ export async function createRun(
     if (project.rows[0].head_version_id !== input.baseVersionId) {
       throw new HttpError(409, "项目版本已变更，请刷新后重试。");
     }
-    if (input.kind === "generate" && input.selection) {
-      if (input.selection.versionId !== input.baseVersionId)
+    if (input.kind === "generate" && (input.selection || input.codeReference)) {
+      if (input.selection && input.selection.versionId !== input.baseVersionId)
         throw new HttpError(409, "点选的版本已过期，请重新选择。");
-      const baseline = await client.query(
+      if (input.codeReference && input.codeReference.versionId !== input.baseVersionId)
+        throw new HttpError(409, "引用的代码版本已过期，请重新加入聊天。");
+      const baseline = await client.query<{ source_files: SourceFile[] }>(
         "SELECT source_files FROM versions WHERE project_id = $1 AND id = $2",
         [projectId, input.baseVersionId],
       );
-      try {
-        const target = locateSelectedText(
-          baseline.rows[0].source_files,
-          input.selection.elementId,
-        );
-        if (target.text !== input.selection.text)
-          throw new Error("目标文本已变更，请重新点选。");
-      } catch (error) {
-        throw new HttpError(
-          422,
-          error instanceof Error ? error.message : "无法定位目标。",
-        );
+      const files = baseline.rows[0].source_files;
+      if (input.codeReference && !matchesCodeReference(files, input.codeReference))
+        throw new HttpError(422, "引用的文件或选中代码与当前版本不符。");
+      if (input.selection) {
+        try {
+          const target = locateSelectedText(files, input.selection.elementId);
+          if (target.text !== input.selection.text)
+            throw new Error("目标文本已变更，请重新点选。");
+        } catch (error) {
+          throw new HttpError(
+            422,
+            error instanceof Error ? error.message : "无法定位目标。",
+          );
+        }
       }
     }
     const draft = await client.query(

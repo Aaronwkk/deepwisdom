@@ -9,6 +9,7 @@ import type { ProjectView, VersionSummary, VersionView } from "../projects/repos
 import type { RunEvent, RunView } from "../runs/contracts";
 import { describeRunFailure, summarizeRunProgress } from "../runs/presentation";
 import type { SourceFile } from "../core/contracts";
+import { codeReferenceSchema, type CodeLocation, type CodeReference } from "../projects/code-reference";
 
 type ProjectSummary = { id: string; name: string };
 
@@ -34,6 +35,7 @@ export function Studio({ projectId }: { projectId?: string }) {
   const [busy, setBusy] = useState(false);
   const [runs, setRuns] = useState<RunView[]>([]);
   const [request, setRequest] = useState("");
+  const [codeReference, setCodeReference] = useState<CodeReference | null>(null);
   const [liveTrace, setLiveTrace] = useState<{
     runId: string;
     events: RunEvent[];
@@ -82,6 +84,9 @@ export function Studio({ projectId }: { projectId?: string }) {
     setDraftRevision(current.draft?.revision ?? 0);
     setDraftNotice("");
     setSelection(null);
+    setCodeReference((reference) =>
+      reference?.versionId === current.headVersionId ? reference : null,
+    );
     setSelecting(false);
   }, [projectId]);
 
@@ -250,15 +255,33 @@ export function Studio({ projectId }: { projectId?: string }) {
           baseVersionId: project.headVersionId,
           request,
           ...(selection ? { selection } : {}),
+          ...(codeReference ? { codeReference } : {}),
         }),
       }).then(readResponse<{ runId: string }>);
       setRequest("");
+      setCodeReference(null);
       await loadRuns();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "提交失败。");
     } finally {
       setBusy(false);
     }
+  }
+
+  function addCodeReference(location: CodeLocation) {
+    if (!project) return;
+    if (dirty || draftRevision) {
+      setError("请先应用或丢弃手工草稿。");
+      return;
+    }
+    const reference = codeReferenceSchema.safeParse({ ...location, versionId: project.headVersionId });
+    if (!reference.success) {
+      setError("请选择包含文字且不超过 12,000 字符的代码行。");
+      return;
+    }
+    setError("");
+    setCodeReference(reference.data);
+    setChatVisible(true);
   }
 
   async function saveCurrentDraft(): Promise<number> {
@@ -531,6 +554,17 @@ export function Studio({ projectId }: { projectId?: string }) {
                   ))}
                 </div>
                 <form className="request-form" onSubmit={submitRequest}>
+                  {codeReference && (
+                    <div className="selection-chip">
+                      <span title={codeReference.path}>
+                        {codeReference.path}
+                        {codeReference.lines && ` · 第 ${codeReference.lines.start}–${codeReference.lines.end} 行`}
+                      </span>
+                      <button type="button" aria-label="移除代码引用" onClick={() => setCodeReference(null)}>
+                        ×
+                      </button>
+                    </div>
+                  )}
                   {selection && (
                     <div className="selection-chip">
                       <span>已选中 · {selection.text}</span>
@@ -741,6 +775,7 @@ export function Studio({ projectId }: { projectId?: string }) {
                       )
                     }
                     disabled={!!activeRun}
+                    onReference={viewingHistory || busy || activeRun ? undefined : addCodeReference}
                     onChange={(path, content) =>
                       setEditFiles((previous) =>
                         previous.map((file) =>

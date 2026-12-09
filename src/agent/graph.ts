@@ -30,6 +30,8 @@ export async function executeGraph(
     context.request.kind === "generate" ? context.request.request : "";
   const selection =
     context.request.kind === "generate" ? context.request.selection : undefined;
+  const codeReference =
+    context.request.kind === "generate" ? context.request.codeReference : undefined;
   const request = selection
     ? `${userRequest}\nApply the requested edit only to the selected text element. Preserve all other elements and behavior. Selection: ${JSON.stringify(selection)}`
     : userRequest;
@@ -67,7 +69,7 @@ export async function executeGraph(
             request, template: context.template, files: context.files,
             model: role.model,
               skills: context.skills[role.id] ?? [], diagnostics: [], signal,
-            plan, context: roleContext, recentChanges: context.recentChanges,
+            plan, context: roleContext, recentChanges: context.recentChanges, codeReference,
             availableTools: roles.resolve(context.workflow.roles.generate).tools,
           })), role.id);
         if (result.kind === "plan") {
@@ -103,6 +105,7 @@ export async function executeGraph(
               signal,
               plan: state.plan,
               recentChanges: context.recentChanges,
+              codeReference,
               context: state.roleContext,
               emit: (event) =>
                 recordEvent(context.runId, event.type, {
@@ -151,6 +154,7 @@ export async function executeGraph(
               signal,
               plan: state.plan,
               recentChanges: context.recentChanges,
+              codeReference,
               context: state.roleContext,
             }),
           );

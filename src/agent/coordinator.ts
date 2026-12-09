@@ -20,6 +20,7 @@ export async function coordinate(input: RoleInput): Promise<RoleOutput> {
       content: JSON.stringify({
         request: input.request,
         recentChanges: input.recentChanges,
+        codeReference: input.codeReference,
         projectFiles: input.files.map((file) => file.path),
         availableTools: input.availableTools,
       }),

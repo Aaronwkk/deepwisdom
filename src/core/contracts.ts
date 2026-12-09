@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CodeReference } from "../projects/code-reference";
 
 export const versionRefSchema = z.object({
   id: z.string().min(1).max(100),
@@ -75,6 +76,7 @@ export interface RoleInput {
   signal: AbortSignal;
   plan?: { title: string; steps: string[] };
   recentChanges?: { versionId: string; request: string | null; summary: string }[];
+  codeReference?: CodeReference;
   context?: Record<string, unknown>;
   availableTools?: string[];
   emit?: (event: {
