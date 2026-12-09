@@ -7,6 +7,7 @@ import { EventList, RunDetails } from "./run-details";
 import { isWritablePath } from "../projects/paths";
 import type { ProjectView } from "../projects/repository";
 import type { RunEvent, RunView } from "../runs/contracts";
+import { describeRunFailure, summarizeRunProgress } from "../runs/presentation";
 import type { SourceFile } from "../core/contracts";
 
 type ProjectSummary = { id: string; name: string };
@@ -28,7 +29,10 @@ export function Studio({ projectId }: { projectId?: string }) {
   const [busy, setBusy] = useState(false);
   const [runs, setRuns] = useState<RunView[]>([]);
   const [request, setRequest] = useState("");
-  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [liveTrace, setLiveTrace] = useState<{
+    runId: string;
+    events: RunEvent[];
+  }>();
   const [isAdmin, setIsAdmin] = useState(false);
   const [chatWidth, setChatWidth] = useState(380);
   const [chatVisible, setChatVisible] = useState(true);
@@ -49,6 +53,8 @@ export function Studio({ projectId }: { projectId?: string }) {
   const activeRun = runs.find(
     (run) => run.status === "queued" || run.status === "running",
   );
+  const liveEvents =
+    activeRun && liveTrace?.runId === activeRun.id ? liveTrace.events : [];
 
   const loadRuns = useCallback(async () => {
     if (!projectId) return;
@@ -140,17 +146,18 @@ export function Studio({ projectId }: { projectId?: string }) {
 
   useEffect(() => {
     if (!activeRun) return;
-    setEvents([]);
-    const source = new EventSource(`/api/runs/${activeRun.id}/events`);
+    const runId = activeRun.id;
+    const source = new EventSource(`/api/runs/${runId}/events`);
     function onEvent(raw: Event) {
       const event = raw as MessageEvent<string>;
       const seq = Number(event.lastEventId);
       const payload = JSON.parse(event.data) as RunEvent["payload"];
-      setEvents((previous) =>
-        previous.some((item) => item.seq === seq)
+      setLiveTrace((previous) => {
+        const events = previous?.runId === runId ? previous.events : [];
+        return events.some((item) => item.seq === seq)
           ? previous
-          : [...previous, { seq, type: event.type, payload }],
-      );
+          : { runId, events: [...events, { seq, type: event.type, payload }] };
+      });
       if (event.type === "version_committed" || event.type === "failed") {
         source.close();
         Promise.all([loadProject(), loadRuns()]).catch((reason: Error) =>
@@ -159,13 +166,6 @@ export function Studio({ projectId }: { projectId?: string }) {
       }
     }
     for (const type of [
-      "handoff_completed",
-      "plan_ready",
-      "plan_updated",
-      "tool_started",
-      "tool_completed",
-      "tool_failed",
-      "queued",
       "stage_started",
       "stage_completed",
       "repair_requested",
@@ -428,33 +428,43 @@ export function Studio({ projectId }: { projectId?: string }) {
                     </div>
                   </div>
                 )}
-                <div className="run-history" aria-live="polite">
+                <div className="run-history">
                   {[...runs].reverse().map((run) => (
                     <article className="run-card" key={run.id}>
                       <p className="run-request">{run.request}</p>
-                      <p
-                        className={
-                          run.status === "failed"
-                            ? "run-status failed"
-                            : "run-status"
-                        }
-                      >
-                        {
-                          {
-                            queued: "等待执行",
-                            running: "正在构建",
-                            succeeded: "已交付新版本",
-                            failed: "任务失败，可重新提交",
-                          }[run.status]
-                        }
-                      </p>
-                      {run.errorMessage && (
-                        <p className="run-error">{run.errorMessage}</p>
+                      {run.id === activeRun?.id && (
+                        <p className="run-status" role="status">
+                          {run.status === "queued" && !liveEvents.length
+                            ? "正在等待执行"
+                            : summarizeRunProgress(liveEvents).current}
+                        </p>
+                      )}
+                      {run.status === "failed" && (
+                        <p className="run-error">{describeRunFailure(run)}</p>
                       )}
                       {run.status === "succeeded" && (
-                        <p className="delivery-summary">
-                          {run.summary?.slice(0, 180)}
-                        </p>
+                        <div className="run-delivery">
+                          <strong>已生成新版本</strong>
+                          {run.summary && (
+                            <p className="delivery-summary">{run.summary}</p>
+                          )}
+                          {run.resultVersionId &&
+                            run.resultVersionId === project?.headVersionId && (
+                              <button
+                                type="button"
+                                className="run-preview-link"
+                                onClick={() => setTab("preview")}
+                              >
+                                查看预览 ↗
+                              </button>
+                            )}
+                        </div>
+                      )}
+                      {run.id === activeRun?.id && liveEvents.length > 0 && (
+                        <details className="execution-trace">
+                          <summary>查看处理步骤</summary>
+                          <EventList events={liveEvents} />
+                        </details>
                       )}
                       {(run.status === "succeeded" ||
                         run.status === "failed") && (
@@ -462,12 +472,6 @@ export function Studio({ projectId }: { projectId?: string }) {
                       )}
                     </article>
                   ))}
-                  {!!events.length && (
-                    <details className="execution-trace" open={!!activeRun}>
-                      <summary>当前执行过程</summary>
-                      <EventList events={events} />
-                    </details>
-                  )}
                 </div>
                 <form className="request-form" onSubmit={submitRequest}>
                   {selection && (

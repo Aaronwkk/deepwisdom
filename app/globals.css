@@ -583,29 +583,27 @@ a:focus-visible {
   padding: 14px 0;
 }
 .run-request {
-  font-size: 12px;
-  line-height: 1.8;
+  width: fit-content;
+  max-width: 100%;
+  padding: 9px 12px;
+  background: #eef1e8;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0;
 }
 .run-status {
-  font-size: 10px;
-  color: #6b8a5d;
+  font-size: 12px;
+  color: #4f6944;
   margin-bottom: 0;
 }
-.run-status.failed {
-  color: #a25a40;
-}
 .run-events {
+  margin: 8px 0 0;
   padding-left: 16px;
-  font-size: 10px;
-  color: #85917c;
-  line-height: 2;
-}
-.run-events span {
-  color: #57734a;
-  margin-right: 6px;
+  font-size: 12px;
+  color: #52624d;
 }
 .request-form {
   margin-top: auto;
@@ -1160,10 +1158,9 @@ a:focus-visible {
   padding: 24px;
 }
 .run-error {
-  white-space: pre-wrap;
-  font-size: 11px;
-  color: #a9684b;
-  line-height: 1.8;
+  font-size: 12px;
+  color: #894928;
+  line-height: 1.65;
 }
 .published-preview {
   max-height: 420px;
@@ -1225,30 +1222,43 @@ a:focus-visible {
   max-height: 200px;
 }
 .delivery-summary {
-  font-size: 11px;
-  color: #7f8f72;
-  line-height: 1.8;
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: #52624d;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.run-delivery {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.run-delivery strong {
+  font-size: 12px;
+}
+.run-preview-link {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #365c30;
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
 }
 .execution-trace {
-  font-size: 11px;
-  color: #7c8d70;
-  padding: 10px 0;
+  font-size: 12px;
+  color: #586b50;
+  margin-top: 8px;
 }
 .execution-trace > summary {
   cursor: pointer;
 }
-.tool-result summary {
-  font-size: 10px;
-  cursor: pointer;
-  color: #96a18b;
-}
-.tool-result pre {
-  background: #f0f3e9;
-  padding: 10px;
-  max-height: 220px;
-  overflow: auto;
-  font-size: 10px;
-  white-space: pre-wrap;
+.trace-empty {
+  margin-bottom: 0;
 }
 .is-editor .topbar > span:first-child {
   min-width: 0;

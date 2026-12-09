@@ -2,35 +2,16 @@
 
 import { useState } from "react";
 import type { RunEvent } from "../runs/contracts";
-
-const roleNames: Record<string, string> = {
-  coordinator: "协调",
-  generator: "工程",
-  reviewer: "审查",
-};
+import { summarizeRunProgress } from "../runs/presentation";
 
 export function EventList({ events }: { events: RunEvent[] }) {
+  const { steps } = summarizeRunProgress(events);
+  if (!steps.length) return <p className="trace-empty">暂无已完成的步骤</p>;
   return (
     <ol className="run-events">
-      {events
-        .filter(
-          (event) =>
-            !["queued", "stage_completed", "tool_started"].includes(event.type),
-        )
-        .map((event) => (
-          <li key={event.seq}>
-            <span>
-              {roleNames[event.payload.roleId ?? ""] ?? event.payload.roleId}
-            </span>
-            {event.payload.message}
-            {event.payload.details && (
-              <details className="tool-result">
-                <summary>查看结果</summary>
-                <pre>{event.payload.details}</pre>
-              </details>
-            )}
-          </li>
-        ))}
+      {steps.map((step) => (
+        <li key={step.seq}>{step.label}</li>
+      ))}
     </ol>
   );
 }
@@ -66,7 +47,7 @@ export function RunDetails({ runId }: { runId: string }) {
         }
       }}
     >
-      <summary>执行记录</summary>
+      <summary>查看处理步骤</summary>
       {error ? (
         <p className="run-error">{error}</p>
       ) : events ? (
