@@ -74,6 +74,7 @@ export interface RoleInput {
   diagnostics: Diagnostic[];
   signal: AbortSignal;
   plan?: { title: string; steps: string[] };
+  recentChanges?: { versionId: string; request: string | null; summary: string }[];
   context?: Record<string, unknown>;
   availableTools?: string[];
   emit?: (event: {

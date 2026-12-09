@@ -67,7 +67,7 @@ export async function executeGraph(
             request, template: context.template, files: context.files,
             model: role.model,
               skills: context.skills[role.id] ?? [], diagnostics: [], signal,
-            plan, context: roleContext,
+            plan, context: roleContext, recentChanges: context.recentChanges,
             availableTools: roles.resolve(context.workflow.roles.generate).tools,
           })), role.id);
         if (result.kind === "plan") {
@@ -102,6 +102,7 @@ export async function executeGraph(
               diagnostics: state.diagnostics,
               signal,
               plan: state.plan,
+              recentChanges: context.recentChanges,
               context: state.roleContext,
               emit: (event) =>
                 recordEvent(context.runId, event.type, {
@@ -149,6 +150,7 @@ export async function executeGraph(
               diagnostics: [],
               signal,
               plan: state.plan,
+              recentChanges: context.recentChanges,
               context: state.roleContext,
             }),
           );

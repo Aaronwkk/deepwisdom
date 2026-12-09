@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import {
   skillSchema,
   templateSchema,
+  type RoleInput,
   type Skill,
   type VersionRef,
 } from "../core/contracts";
@@ -11,6 +12,34 @@ import { routeSkills } from "../skills/router";
 import { runRequestSchema } from "../runs/contracts";
 import { AgentError } from "./model";
 import "./roles";
+
+async function loadRecentChanges(
+  client: PoolClient,
+  projectId: string,
+  baseVersionId: string,
+): Promise<NonNullable<RoleInput["recentChanges"]>> {
+  const changes = await client.query<{
+    versionId: string;
+    request: string | null;
+    summary: string;
+  }>(
+    `WITH RECURSIVE lineage AS (
+       SELECT id, parent_id, source_run_id, summary, 1 AS depth
+       FROM versions WHERE project_id = $1 AND id = $2
+       UNION ALL
+       SELECT v.id, v.parent_id, v.source_run_id, v.summary, l.depth + 1
+       FROM lineage l JOIN versions v ON v.project_id = $1 AND v.id = l.parent_id
+       WHERE l.depth < 8
+     )
+     SELECT l.id AS "versionId", LEFT(r.request_payload->>'request', 600) AS request,
+            LEFT(l.summary, 600) AS summary
+     FROM lineage l
+     JOIN runs r ON r.project_id = $1 AND r.id = l.source_run_id AND r.status = 'succeeded'
+     ORDER BY l.depth DESC`,
+    [projectId, baseVersionId],
+  );
+  return changes.rows;
+}
 
 async function getRequiredSkills(
   client: PoolClient,
@@ -101,6 +130,9 @@ export async function loadRunContext(
       workflow,
       preparation,
       skills: routed,
+      recentChanges: request.kind === "generate"
+        ? await loadRecentChanges(client, row.project_id, row.base_version_id)
+        : [],
       files: request.kind === "edit" ? request.files : row.source_files,
     };
   });

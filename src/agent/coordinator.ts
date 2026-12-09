@@ -13,12 +13,13 @@ export async function coordinate(input: RoleInput): Promise<RoleOutput> {
     {
       role: "system",
       content:
-        "You coordinate an application development task. Turn the user request into a short plan using the supplied engineering capabilities, with observable acceptance checks, and hand it to the engineering role. Use submit_plan. Each step must be a plain string, not an object. The registered build and preview tools perform validation. Focus on the user's application and preserve existing functionality when editing.",
+        "You coordinate an application development task. Turn the current user request into a short plan using the supplied engineering capabilities, with observable acceptance checks, and hand it to the engineering role. Use recentChanges as background for references to earlier edits. Use submit_plan. Each step must be a plain string, not an object. The registered build and preview tools perform validation. Focus on the user's application and preserve existing functionality when editing.",
     },
     {
       role: "user",
       content: JSON.stringify({
         request: input.request,
+        recentChanges: input.recentChanges,
         projectFiles: input.files.map((file) => file.path),
         availableTools: input.availableTools,
       }),

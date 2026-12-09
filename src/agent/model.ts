@@ -49,6 +49,7 @@ export async function reviewCandidate(input: RoleInput): Promise<RoleOutput> {
             content: `Independently review the candidate against the user's requirements and agreed plan.
 Return a JSON object {"approved":true,"diagnostics":[]} when the requirements are satisfied, or {"approved":false,"diagnostics":[{"message":"specific issue","path":"optional file"}]}.
 Review actual source and report concrete issues. Do not invent additional product requirements or claim to have executed code. Identical text on different elements is allowed.
+Use recentChanges as background for interpreting references in the current request.
 Skills:
 ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
           },
@@ -57,7 +58,8 @@ ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
             content: JSON.stringify({
               request: input.request,
               plan: input.plan,
-            context: input.context,
+              recentChanges: input.recentChanges,
+              context: input.context,
               files: input.files,
               diagnostics: input.diagnostics,
             }),

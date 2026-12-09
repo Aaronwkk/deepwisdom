@@ -5,7 +5,7 @@ import { createProject } from "../src/projects/repository";
 import { roles, workflows } from "../src/core/extensions";
 import { loadRunContext } from "../src/agent/context";
 import { executeGraph } from "../src/agent/graph";
-import { appendEvent } from "../src/runs/repository";
+import { appendEvent, failRun } from "../src/runs/repository";
 import type { Skill } from "../src/core/contracts";
 
 async function smoke() {
@@ -121,9 +121,10 @@ async function smoke() {
     maxRepairs: 0,
   });
   const context = await loadRunContext(runId, workflowRef);
+  assert.deepEqual(context.recentChanges, []);
   await executeGraph(context, AbortSignal.timeout(30_000));
   const result = await database().query(
-    "SELECT status, execution_manifest FROM runs WHERE id = $1",
+    "SELECT status, execution_manifest, result_version_id FROM runs WHERE id = $1",
     [runId],
   );
   assert.equal(result.rows[0].status, "succeeded");
@@ -152,12 +153,35 @@ async function smoke() {
       () => true,
     );
   assert.equal(immutable, true);
+  const versionId: string = result.rows[0].result_version_id;
+  const followupId = randomUUID();
+  const followup = {
+    kind: "generate",
+    requestId: randomUUID(),
+    baseVersionId: versionId,
+    request: "修改刚才交付的页面",
+  };
+  await database().query(
+    `INSERT INTO runs(id, project_id, base_version_id, request_id, kind, request_payload, status)
+     VALUES ($1, $2, $3, $4, 'generate', $5, 'running')`,
+    [followupId, projectId, versionId, followup.requestId, JSON.stringify(followup)],
+  );
+  try {
+    const followupContext = await loadRunContext(followupId, workflowRef);
+    assert.deepEqual(followupContext.recentChanges, [{
+      versionId,
+      request: "扩展角色验收",
+      summary: (await database().query("SELECT summary FROM versions WHERE id = $1", [versionId])).rows[0].summary,
+    }]);
+  } finally {
+    await failRun(followupId, "SMOKE_COMPLETE", "续改上下文验收结束");
+  }
   await database().query(
     "UPDATE catalog_items SET enabled = false WHERE kind = 'skill' AND id = $1",
     [skill.id],
   );
   console.log(
-    "PASS independently registered roles/workflow, runtime Skill snapshot, exactly one committed version and immutable published definitions",
+    "PASS registered roles/workflow, Skill snapshots, immutable versions and follow-up context",
   );
 }
 
