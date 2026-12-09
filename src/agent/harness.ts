@@ -132,6 +132,7 @@ ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
             kind: "candidate",
             files: state.files,
             summary: state.finished,
+            verification: state.verification,
           };
       }
     }

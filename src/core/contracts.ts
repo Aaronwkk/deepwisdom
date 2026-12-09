@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { CodeReference } from "../projects/code-reference";
+import { browserActionSchema, previewViewportSchema } from "../preview/browser-actions";
 
 export const versionRefSchema = z.object({
   id: z.string().min(1).max(100),
@@ -66,6 +67,30 @@ export interface Runner {
   build(template: Template, files: SourceFile[]): Promise<BuildResult>;
 }
 
+const acceptanceCheckSchema = z.object({
+  description: z.string().min(1).max(300),
+  actions: z.array(browserActionSchema).min(1).max(16).refine(
+    (actions) => actions.some((action) => action.kind.startsWith("expect_")),
+    "A browser check needs an explicit assertion",
+  ),
+  viewport: previewViewportSchema.optional(),
+});
+
+export const planSchema = z.object({
+  title: z.string().min(1).max(200),
+  steps: z.array(z.string().min(1).max(500)).min(1).max(8),
+  checks: z.array(acceptanceCheckSchema).max(4).optional(),
+});
+
+const verificationEvidenceSchema = z.object({
+  checkedActions: z.number().int().nonnegative(),
+  viewport: previewViewportSchema,
+});
+
+export type AgentPlan = z.infer<typeof planSchema>;
+export type VerificationEvidence = z.infer<typeof verificationEvidenceSchema>;
+export type FileChange = { path: string; kind: "added" | "modified" | "deleted" };
+
 export interface RoleInput {
   model?: ModelConfiguration;
   request: string;
@@ -74,7 +99,9 @@ export interface RoleInput {
   skills: Skill[];
   diagnostics: Diagnostic[];
   signal: AbortSignal;
-  plan?: { title: string; steps: string[] };
+  plan?: AgentPlan;
+  changes?: FileChange[];
+  verification?: VerificationEvidence;
   recentChanges?: { versionId: string; request: string | null; summary: string }[];
   codeReference?: CodeReference;
   context?: Record<string, unknown>;
@@ -88,9 +115,9 @@ export interface RoleInput {
 }
 
 export type RoleOutput =
-  | { kind: "plan"; title: string; steps: string[] }
+  | ({ kind: "plan" } & AgentPlan)
   | { kind: "context"; summary: string; data: Record<string, unknown> }
-  | { kind: "candidate"; files: SourceFile[]; summary: string }
+  | { kind: "candidate"; files: SourceFile[]; summary: string; verification?: VerificationEvidence }
   | { kind: "review"; approved: boolean; diagnostics: Diagnostic[] };
 
 export const roleOutputSchema = z.discriminatedUnion("kind", [
@@ -98,15 +125,12 @@ export const roleOutputSchema = z.discriminatedUnion("kind", [
     kind: z.literal("context"), summary: z.string().min(1).max(1000),
     data: z.record(z.string(), z.unknown()).refine((data) => JSON.stringify(data).length <= 20000),
   }),
-  z.object({
-    kind: z.literal("plan"),
-    title: z.string().min(1).max(200),
-    steps: z.array(z.string().min(1).max(500)).min(1).max(8),
-  }),
+  planSchema.extend({ kind: z.literal("plan") }),
   z.object({
     kind: z.literal("candidate"),
     files: filesSchema,
     summary: z.string().min(1).max(2000),
+    verification: verificationEvidenceSchema.optional(),
   }),
   z
     .object({

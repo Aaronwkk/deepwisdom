@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { loadRunContext } from "../src/agent/context";
+import { executeGraph } from "../src/agent/graph";
+import type { AgentPlan, SourceFile } from "../src/core/contracts";
+import { roles, workflows } from "../src/core/extensions";
+import { database } from "../src/db/client";
+import { createProject, getProject } from "../src/projects/repository";
+import { eventsAfter, failRun } from "../src/runs/repository";
+
+const workflow = { id: "acceptance-smoke", version: 1 };
+const planner = { id: "acceptance-smoke-plan", version: 1 } as const;
+const generator = { id: "acceptance-smoke-generator", version: 1 } as const;
+const reviewer = { id: "acceptance-smoke-review", version: 1 } as const;
+const plan: AgentPlan = {
+  title: "预约排序和筛选验收",
+  steps: ["核实按日期降序，切换筛选后已隐藏的记录消失"],
+  checks: [
+    {
+      description: "预约按日期降序",
+      actions: [{ kind: "expect_text_order", first: "较晚预约", second: "较早预约" }],
+    },
+    {
+      description: "筛选隐藏未完成的预约",
+      actions: [
+        { kind: "expect_text", text: "较早预约" },
+        { kind: "select", label: "筛选状态", value: "done" },
+        { kind: "expect_hidden", text: "较早预约" },
+        { kind: "expect_text", text: "较晚预约" },
+      ],
+    },
+  ],
+};
+
+function candidate(files: SourceFile[], defect?: "order" | "filter"): SourceFile[] {
+  return files.map((file) => {
+    if (file.path === "index.html") return {
+      ...file,
+      content: `<!doctype html><meta charset="utf-8"><title>预约验收</title>
+        <label for="status">筛选状态</label>
+        <select id="status"><option value="all">全部</option><option value="done">已完成</option></select>
+        <ul></ul><script src="./app.js"></script>`,
+    };
+    if (file.path === "app.js") return {
+      ...file,
+      content: `const rows = [ { name: "较早预约", date: "2026-12-10", done: false },
+        { name: "较晚预约", date: "2026-12-20", done: true } ];
+        const filter = document.querySelector("select");
+        const list = document.querySelector("ul");
+        function render() {
+          const shown = rows.filter((row) => ${defect === "filter" ? "true" : 'filter.value === "all" || row.done'});
+          shown.sort((a, b) => ${defect === "order" ? "a.date.localeCompare(b.date)" : "b.date.localeCompare(a.date)"});
+          list.replaceChildren(...shown.map((row) => {
+            const item = document.createElement("li");
+            item.textContent = row.name;
+            return item;
+          }));
+        }
+        filter.addEventListener("change", render);
+        render();`,
+    };
+    return file;
+  });
+}
+
+async function smoke() {
+  const projectId = await createProject("Agent 交付验收", "static-web");
+  const baseline = await getProject(projectId);
+  const repaired: string[] = [];
+
+  roles.register({ ...planner, capability: "plan", async invoke() {
+    return { kind: "plan", ...plan };
+  } });
+  roles.register({ ...generator, capability: "generate", async invoke(input) {
+    const { headVersionId } = await getProject(projectId);
+    if (input.diagnostics.length) {
+      assert.equal(headVersionId, input.request === "sort" ? baseline.headVersionId : deliveredVersion);
+      repaired.push(input.diagnostics[0].message);
+    }
+    return {
+      kind: "candidate",
+      summary: "预约验收",
+      files: candidate(input.files, input.request === "sort" ? (input.diagnostics.length ? undefined : "order") : "filter"),
+      verification: { checkedActions: 0, viewport: { width: 1280, height: 900 } },
+    };
+  } });
+  roles.register({ ...reviewer, capability: "review", async invoke(input) {
+    assert.equal(input.plan?.checks?.length, 2);
+    assert.ok(input.changes?.some(({ path }) => path === "app.js"));
+    assert.equal(input.verification?.checkedActions, 0);
+    return { kind: "review", approved: true, diagnostics: [] };
+  } });
+  workflows.register({
+    ...workflow,
+    roles: { plan: planner, generate: generator, review: reviewer },
+    maxRepairs: 1,
+  });
+
+  async function run(request: string, baseVersionId: string) {
+    const id = randomUUID();
+    const payload = {
+      kind: "generate", requestId: randomUUID(), baseVersionId, request,
+    };
+    await database().query(
+      `INSERT INTO runs (id, project_id, base_version_id, request_id, kind, request_payload, status)
+       VALUES ($1, $2, $3, $4, 'generate', $5, 'running')`,
+      [id, projectId, baseVersionId, payload.requestId, JSON.stringify(payload)],
+    );
+    return id;
+  }
+  let deliveredVersion = "";
+  const sort = await run("sort", baseline.headVersionId);
+  try {
+    await executeGraph(await loadRunContext(sort, workflow), AbortSignal.timeout(30_000));
+  } finally {
+    await failRun(sort, "SMOKE_FAILED", "排序验收结束");
+  }
+  assert.match(repaired[0], /预约按日期降序/);
+  assert.ok((await eventsAfter(sort, 0)).some((event) => event.type === "repair_requested"));
+  const delivered = await getProject(projectId);
+  deliveredVersion = delivered.headVersionId;
+  assert.notEqual(deliveredVersion, baseline.headVersionId);
+
+  const filter = await run("filter", deliveredVersion);
+  try {
+    await assert.rejects(
+      async () => executeGraph(await loadRunContext(filter, workflow), AbortSignal.timeout(30_000)),
+      /筛选隐藏未完成的预约[\s\S]+state: 'hidden'|筛选隐藏未完成的预约[\s\S]+to be hidden/,
+    );
+  } finally {
+    await failRun(filter, "VALIDATION_FAILED", "筛选验收失败");
+  }
+  assert.match(repaired[1], /筛选隐藏未完成的预约/);
+  assert.equal((await getProject(projectId)).headVersionId, deliveredVersion);
+  assert.ok((await fetch(delivered.previewUrl)).ok);
+  console.log("PASS order repair, filter rejection, and prior version retained");
+}
+
+smoke().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+}).finally(() => database().end());

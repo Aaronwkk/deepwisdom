@@ -50,6 +50,7 @@ export async function reviewCandidate(input: RoleInput): Promise<RoleOutput> {
 Return a JSON object {"approved":true,"diagnostics":[]} when the requirements are satisfied, or {"approved":false,"diagnostics":[{"message":"specific issue","path":"optional file"}]}.
 Review actual source and report concrete issues. Do not invent additional product requirements or claim to have executed code. Identical text on different elements is allowed.
 Use recentChanges as background for interpreting references in the current request.
+Review the reported file changes and tool evidence against the plan's checks. Independently assess the source. The server will replay browser checks on the final artifact.
 Skills:
 ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
           },
@@ -60,6 +61,8 @@ ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
               plan: input.plan,
               recentChanges: input.recentChanges,
               codeReference: input.codeReference,
+              changes: input.changes,
+              verification: input.verification,
               context: input.context,
               files: input.files,
               diagnostics: input.diagnostics,

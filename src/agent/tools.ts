@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { RoleInput, SourceFile } from "../core/contracts";
+import type { RoleInput, SourceFile, VerificationEvidence } from "../core/contracts";
 import { Registry } from "../core/registry";
 import { runners } from "../core/extensions";
 import { isWritablePath } from "../projects/paths";
@@ -13,6 +13,7 @@ export interface ToolContext {
   revision: number;
   builtRevision: number;
   verifiedRevision: number;
+  verification?: VerificationEvidence;
   artifactId: string;
   finished: string | null;
   preview?: PreviewSession;
@@ -164,6 +165,9 @@ registerTool({
     "Run the registered project's build/check command. Returns compiler diagnostics. Read errors and fix source files before retrying.",
   schema: z.object({}),
   async execute(_value, context) {
+    context.builtRevision = -1;
+    context.verifiedRevision = -1;
+    context.verification = undefined;
     await context.preview?.close();
     context.preview = undefined;
     if (context.artifactId) await discardArtifact(context.artifactId);
@@ -199,6 +203,10 @@ registerTool({
     context.verifiedRevision = observation.diagnostics.length
       ? -1
       : context.revision;
+    context.verification = observation.diagnostics.length ? undefined : {
+      checkedActions: observation.checkedActions,
+      viewport: observation.viewport,
+    };
     return { passed: observation.diagnostics.length === 0, ...observation };
   },
 });

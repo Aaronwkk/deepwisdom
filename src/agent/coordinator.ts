@@ -1,19 +1,15 @@
 import { z } from "zod";
 import type { RoleInput, RoleOutput } from "../core/contracts";
+import { planSchema } from "../core/contracts";
 import { requestToolTurn, type ChatMessage } from "./provider";
 import { AgentError } from "./model";
-
-const planSchema = z.object({
-  title: z.string().min(1).max(200),
-  steps: z.array(z.string().min(1).max(500)).min(1).max(8),
-});
 
 export async function coordinate(input: RoleInput): Promise<RoleOutput> {
   const messages: ChatMessage[] = [
     {
       role: "system",
       content:
-        "You coordinate an application development task. Turn the current user request into a short plan using the supplied engineering capabilities, with observable acceptance checks, and hand it to the engineering role. Use recentChanges as background for references to earlier edits. Use submit_plan. Each step must be a plain string, not an object. The registered build and preview tools perform validation. Focus on the user's application and preserve existing functionality when editing.",
+        "Turn the current user request into a short plan and call submit_plan. Use recentChanges as background. Steps are plain strings. When the request or established UI gives stable labels and expected behavior, add reproducible browser checks. Each check starts with a fresh page and includes its own setup and an assertion. For sorting, add distinct rows and assert their order, using the row names. For retained filtering, assert the relevant rows appear and disappear. Use labels from the request or prior changes, and specify any new labels in the plan so engineering can implement them. Omit browser checks when selectors or expected results cannot be determined reliably. Preserve existing functionality.",
     },
     {
       role: "user",

@@ -1,25 +1,8 @@
 import { chromium, type Browser, type FrameLocator, type Page } from "playwright";
-import { z } from "zod";
+import type { BrowserAction, Viewport } from "./browser-actions";
+export { browserActionSchema, previewViewportSchema } from "./browser-actions";
 import type { Diagnostic } from "../core/contracts";
 import { previewUrl } from "./urls";
-
-export const browserActionSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("fill"), label: z.string(), value: z.string(), selector: z.string().max(500).optional() }),
-  z.object({
-    kind: z.literal("click"),
-    name: z.string().default(""),
-    role: z.enum(["button", "link", "tab", "checkbox", "radio"]).default("button"),
-    selector: z.string().max(500).optional(),
-  }).refine((action) => action.name.length > 0 || !!action.selector),
-  z.object({ kind: z.literal("select"), label: z.string(), value: z.string(), selector: z.string().max(500).optional() }),
-  z.object({ kind: z.literal("expect_text"), text: z.string() }),
-]);
-export const previewViewportSchema = z.object({
-  width: z.number().int().min(320).max(1920),
-  height: z.number().int().min(480).max(1440),
-});
-type BrowserAction = z.infer<typeof browserActionSchema>;
-type Viewport = z.infer<typeof previewViewportSchema>;
 
 export class PreviewSession {
   private readonly frame: FrameLocator;
@@ -114,6 +97,25 @@ export class PreviewSession {
           await target.selectOption(action.value);
         }
         if (action.kind === "expect_text") await this.frame.getByText(action.text, { exact: false }).first().waitFor();
+        if (action.kind === "expect_hidden") {
+          await this.frame.getByText(action.text, { exact: true }).waitFor({ state: "hidden" });
+        }
+        if (action.kind === "expect_text_order") {
+          const first = this.frame.getByText(action.first, { exact: true });
+          const second = this.frame.getByText(action.second, { exact: true });
+          await first.waitFor();
+          const secondElement = await second.elementHandle();
+          try {
+            const follows = await first.evaluate(
+              (firstElement, otherElement) =>
+                Boolean(firstElement.compareDocumentPosition(otherElement) & Node.DOCUMENT_POSITION_FOLLOWING),
+              secondElement,
+            );
+            if (!follows) throw new Error(`预期「${action.first}」显示在「${action.second}」之前。`);
+          } finally {
+            await secondElement.dispose();
+          }
+        }
         checkedActions++;
       }
     } catch (error) {

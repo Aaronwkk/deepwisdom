@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { roles } from "../core/extensions";
-import type { Diagnostic, SourceFile } from "../core/contracts";
+import type { AgentPlan, Diagnostic, FileChange, SourceFile, VerificationEvidence } from "../core/contracts";
 import { roleOutputSchema } from "../core/contracts";
 import { transaction } from "../db/client";
 import { appendEvent, recordEvent } from "../runs/repository";
 import { discardArtifact } from "../preview/artifacts";
-import { verifyArtifact } from "../preview/verify";
+import { inspectArtifact, verifyArtifact } from "../preview/verify";
 import type { RunContext } from "./context";
 import { AgentError } from "./model";
 import { applySelectedText } from "../projects/selection";
@@ -17,7 +17,8 @@ const State = Annotation.Root({
   diagnostics: Annotation<Diagnostic[]>(),
   repairs: Annotation<number>(),
   artifactId: Annotation<string>(),
-  plan: Annotation<{ title: string; steps: string[] } | undefined>(),
+  plan: Annotation<AgentPlan | undefined>(),
+  verification: Annotation<VerificationEvidence | undefined>(),
   roleContext: Annotation<Record<string, unknown>>(),
 });
 
@@ -73,7 +74,7 @@ export async function executeGraph(
             availableTools: roles.resolve(context.workflow.roles.generate).tools,
           })), role.id);
         if (result.kind === "plan") {
-          plan = { title: result.title, steps: result.steps };
+          plan = { title: result.title, steps: result.steps, checks: result.checks };
           await recordEvent(context.runId, "plan_ready", {
             roleId: role.id,
             message: result.title + "\n" + result.steps.map((step, index) => (index + 1) + ". " + step).join("\n"),
@@ -130,6 +131,7 @@ export async function executeGraph(
                 )
               : result.files,
             summary: selection ? "已更新选中的文本元素" : result.summary,
+            verification: selection ? undefined : result.verification,
             diagnostics: [],
           };
         },
@@ -153,6 +155,8 @@ export async function executeGraph(
               diagnostics: [],
               signal,
               plan: state.plan,
+              changes: describeChanges(context.files, state.files),
+              verification: state.verification,
               recentChanges: context.recentChanges,
               codeReference,
               context: state.roleContext,
@@ -182,9 +186,23 @@ export async function executeGraph(
       }),
     )
     .addNode("verify", (state) =>
-      stage("verify", async () => ({
-        diagnostics: await verifyArtifact(state.artifactId, signal),
-      })),
+      stage("verify", async () => {
+        if (!state.plan?.checks?.length) {
+          return { diagnostics: await verifyArtifact(state.artifactId, signal) };
+        }
+        for (const check of state.plan.checks) {
+          const observation = await inspectArtifact(state.artifactId, signal, check.actions, check.viewport);
+          if (observation.diagnostics.length) {
+            return {
+              diagnostics: observation.diagnostics.map((diagnostic) => ({
+                ...diagnostic,
+                message: `${check.description}：${diagnostic.message}`,
+              })),
+            };
+          }
+        }
+        return { diagnostics: [] };
+      }),
     )
     .addNode("repair", async (state) => {
       await recordEvent(context.runId, "repair_requested", {
@@ -307,6 +325,18 @@ export async function executeGraph(
       if (id !== committedArtifact) await discardArtifact(id);
     }
   }
+}
+
+function describeChanges(base: SourceFile[], candidate: SourceFile[]): FileChange[] {
+  const original = new Map(base.map(({ path, content }) => [path, content]));
+  const changes: FileChange[] = [];
+  for (const { path, content } of candidate) {
+    if (!original.has(path)) changes.push({ path, kind: "added" });
+    else if (original.get(path) !== content) changes.push({ path, kind: "modified" });
+    original.delete(path);
+  }
+  for (const path of original.keys()) changes.push({ path, kind: "deleted" });
+  return changes;
 }
 
 function stageLabel(stage: string): string {
