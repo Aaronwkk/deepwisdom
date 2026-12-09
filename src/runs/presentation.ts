@@ -1,45 +1,69 @@
 import type { RunEvent, RunView } from "./contracts";
 
-const stageLabels: Record<string, readonly [string, string]> = {
-  plan: ["正在梳理需求", "已梳理需求"],
-  generate: ["正在实现需求", "已完成本轮修改"],
-  review: ["正在检查改动", "已完成本轮审查"],
-  build: ["正在构建项目", "已完成构建检查"],
-  verify: ["正在检查浏览器预览", "已完成预览检查"],
-  commit: ["正在保存版本", "已保存版本"],
+const stageLabels: Record<string, string> = {
+  context: "正在读取项目现状",
+  plan: "正在梳理这次要完成的功能",
+  handoff: "正在安排页面布局和使用流程",
+  generate: "正在实现计划中的功能",
+  review: "正在核对改动是否符合需求",
+  build: "正在准备预览",
+  verify: "正在试用页面，核对主要操作",
 };
+
+export const productProgressEvents = [
+  "stage_started", "plan_ready", "plan_updated", "design_skipped", "repair_requested",
+  "acceptance_started", "acceptance_passed", "acceptance_failed",
+  "version_committed", "failed",
+] as const;
 
 export function summarizeRunProgress(events: RunEvent[]) {
   const steps: { seq: number; label: string }[] = [];
-  let current = "正在准备项目";
-  let toolLabel = "";
+  const reported = new Set<string>();
+  let plan: RunEvent["payload"]["plan"];
   for (const { seq, type, payload } of events) {
-    if (type === "tool_started" && payload.toolName === "inspect_preview") {
-      toolLabel = "正在检查浏览器预览";
+    let label = "";
+    switch (type) {
+      case "plan_ready":
+        plan = payload.plan ?? { title: payload.message.split("\n", 1)[0], deliverables: [] };
+        break;
+      case "plan_updated": {
+        if (!payload.progress) break;
+        const updates: string[] = [];
+        for (const item of payload.progress.completed) {
+          if (reported.has(item)) continue;
+          reported.add(item);
+          updates.push(`已完成 · ${item}`);
+        }
+        if (payload.progress.next) updates.push(`接下来 · ${payload.progress.next}`);
+        label = updates.join("\n");
+        break;
+      }
+      case "stage_started":
+        if (payload.stage && Object.hasOwn(stageLabels, payload.stage))
+          label = stageLabels[payload.stage];
+        break;
+      case "acceptance_started":
+        label = `正在验证 · ${payload.message}`;
+        break;
+      case "acceptance_passed":
+        label = `已通过 · ${payload.message}`;
+        break;
+      case "acceptance_failed":
+        label = `需要调整 · ${payload.message}`;
+        break;
+      case "repair_requested":
+        label = "发现需要调整的地方，正在修正";
+        break;
+      case "design_skipped":
+        label = "页面布局将按本次功能计划继续制作";
+        break;
+      case "version_committed":
+        label = "新版本已保存，可以查看预览";
+        break;
     }
-    if (type === "tool_started" && payload.toolName === "build_project") {
-      toolLabel = "正在构建项目";
-    }
-    if (type === "tool_completed" || type === "tool_failed") toolLabel = "";
-    if (type === "repair_requested") {
-      current = "发现问题，正在修复";
-      steps.push({ seq, label: "发现问题，安排修复" });
-      continue;
-    }
-    if (type === "version_committed") {
-      steps.push({ seq, label: stageLabels.commit[1] });
-      continue;
-    }
-    const stage = payload.stage;
-    if (!stage || !Object.hasOwn(stageLabels, stage)) continue;
-    if (type === "stage_started") {
-      current = stageLabels[stage][0];
-      toolLabel = "";
-    }
-    if (type !== "stage_completed" || stage === "commit") continue;
-    steps.push({ seq, label: stageLabels[stage][1] });
+    if (label && steps.at(-1)?.label !== label) steps.push({ seq, label });
   }
-  return { current: toolLabel || current, steps };
+  return { plan, steps };
 }
 
 export function describeRunFailure(
@@ -60,6 +84,8 @@ export function describeRunFailure(
       return "这次没有完成全部改动，可以先提交最重要的一项。";
     case "VALIDATION_FAILED":
       return "本次改动未通过检查，当前预览可继续使用。";
+    case "DESIGN_INVALID":
+      return "这次在安排页面布局时中断，可以重新提交需求。";
     case "MODEL_NOT_CONFIGURED":
       return "模型服务尚未配置。配置后即可重新提交需求。";
     case "MODEL_REQUEST_FAILED":

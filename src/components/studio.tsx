@@ -4,16 +4,26 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ProjectFiles } from "./project-files";
+import { ProjectDeleteDialog } from "./project-delete-dialog";
 import { WorkspaceMenu } from "./workspace-menu";
-import { EventList, RunDetails } from "./run-details";
+import { RunDetails } from "./run-details";
 import { isWritablePath } from "../projects/paths";
 import type { ProjectView, VersionSummary, VersionView } from "../projects/repository";
 import type { RunEvent, RunView } from "../runs/contracts";
-import { describeRunFailure, summarizeRunProgress } from "../runs/presentation";
+import { describeRunFailure, productProgressEvents } from "../runs/presentation";
 import type { SourceFile } from "../core/contracts";
 import { codeReferenceSchema, type CodeLocation, type CodeReference } from "../projects/code-reference";
 
 type ProjectSummary = { id: string; name: string };
+const noRunEvents: RunEvent[] = [];
+
+function TrashIcon() {
+  return (
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5" />
+    </svg>
+  );
+}
 
 async function readResponse<T>(response: Response): Promise<T> {
   const body = await response.json();
@@ -24,6 +34,7 @@ async function readResponse<T>(response: Response): Promise<T> {
 export function Studio({ projectId }: { projectId?: string }) {
   const router = useRouter();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [deletionTarget, setDeletionTarget] = useState<ProjectSummary | null>(null);
   const [project, setProject] = useState<ProjectView | null>(null);
   const [versions, setVersions] = useState<VersionSummary[]>([]);
   const [historicalVersion, setHistoricalVersion] = useState<VersionView | null>(null);
@@ -56,6 +67,8 @@ export function Studio({ projectId }: { projectId?: string }) {
     text: string;
   } | null>(null);
   const previewFrame = useRef<HTMLIFrameElement>(null);
+  const runHistory = useRef<HTMLDivElement>(null);
+  const followingProgress = useRef(true);
   const dirty = project
     ? JSON.stringify(editFiles) !==
       JSON.stringify(project.draft?.files ?? project.files)
@@ -63,8 +76,6 @@ export function Studio({ projectId }: { projectId?: string }) {
   const activeRun = runs.find(
     (run) => run.status === "queued" || run.status === "running",
   );
-  const liveEvents =
-    activeRun && liveTrace?.runId === activeRun.id ? liveTrace.events : [];
   const headVersionId = project?.headVersionId;
   const viewingHistory = !!historicalVersion;
 
@@ -220,12 +231,12 @@ export function Studio({ projectId }: { projectId?: string }) {
     function onEvent(raw: Event) {
       const event = raw as MessageEvent<string>;
       const seq = Number(event.lastEventId);
-      const { stage, toolName, message } = JSON.parse(event.data) as RunEvent["payload"];
+      const { stage, message, plan, progress } = JSON.parse(event.data) as RunEvent["payload"];
       setLiveTrace((previous) => {
         const events = previous?.runId === runId ? previous.events : [];
         return events.some((item) => item.seq === seq)
           ? previous
-          : { runId, events: [...events, { seq, type: event.type, payload: { stage, toolName, message } }] };
+          : { runId, events: [...events, { seq, type: event.type, payload: { stage, message, plan, progress } }] };
       });
       if (event.type === "version_committed" || event.type === "failed") {
         source.close();
@@ -234,20 +245,16 @@ export function Studio({ projectId }: { projectId?: string }) {
         );
       }
     }
-    for (const type of [
-      "stage_started",
-      "stage_completed",
-      "tool_started",
-      "tool_completed",
-      "tool_failed",
-      "repair_requested",
-      "version_committed",
-      "failed",
-    ]) {
+    for (const type of productProgressEvents) {
       source.addEventListener(type, onEvent);
     }
     return () => source.close();
   }, [activeRun?.id, loadProject, loadRuns]);
+
+  useEffect(() => {
+    const history = runHistory.current;
+    if (history && followingProgress.current) history.scrollTop = history.scrollHeight;
+  }, [chatVisible, runs, liveTrace]);
 
   async function submitRequest(event: React.FormEvent) {
     event.preventDefault();
@@ -391,6 +398,16 @@ export function Studio({ projectId }: { projectId?: string }) {
 
   return (
     <div className={projectId ? "studio is-editor" : "studio"}>
+      {deletionTarget && (
+        <ProjectDeleteDialog
+          project={deletionTarget}
+          onClose={() => setDeletionTarget(null)}
+          onDeleted={(id) => {
+            setProjects((previous) => previous.filter((item) => item.id !== id));
+            if (id === projectId) router.replace("/");
+          }}
+        />
+      )}
       <aside className="sidebar">
         <a className="brand" href="/">
           <span className="brand-mark">a</span>atoms
@@ -399,16 +416,23 @@ export function Studio({ projectId }: { projectId?: string }) {
         <p className="nav-label">工作空间</p>
         <nav aria-label="最近项目">
           {projects.map((item) => (
-            <a
-              className={
-                projectId === item.id ? "project-link selected" : "project-link"
-              }
-              href={`/projects/${item.id}`}
-              key={item.id}
-            >
-              <span className="project-icon">◫</span>
-              <span>{item.name}</span>
-            </a>
+            <div className="project-row" key={item.id}>
+              <a
+                className={projectId === item.id ? "project-link selected" : "project-link"}
+                href={`/projects/${item.id}`}
+              >
+                <span className="project-icon">◫</span>
+                <span>{item.name}</span>
+              </a>
+              <button
+                type="button"
+                className="project-delete-button project-delete-icon"
+                aria-label={`删除项目 ${item.name}`}
+                onClick={() => setDeletionTarget(item)}
+              >
+                <TrashIcon />
+              </button>
+            </div>
           ))}
           {!projects.length && (
             <p className="nav-empty">你的项目会保存在这里</p>
@@ -479,11 +503,21 @@ export function Studio({ projectId }: { projectId?: string }) {
                 <h2>最近项目</h2>
                 <div className="recent-grid">
                   {projects.slice(0, 4).map((item) => (
-                    <a href={`/projects/${item.id}`} key={item.id}>
-                      <span>◫</span>
-                      <strong>{item.name}</strong>
-                      <span>打开项目 ↗</span>
-                    </a>
+                    <div className="recent-project" key={item.id}>
+                      <a href={`/projects/${item.id}`}>
+                        <span>◫</span>
+                        <strong>{item.name}</strong>
+                        <span>打开项目 ↗</span>
+                      </a>
+                      <button
+                        type="button"
+                        className="project-delete-button project-delete-icon"
+                        aria-label={`删除项目 ${item.name}`}
+                        onClick={() => setDeletionTarget(item)}
+                      >
+                        <TrashIcon />
+                      </button>
+                    </div>
                   ))}
                 </div>
               </section>
@@ -496,7 +530,7 @@ export function Studio({ projectId }: { projectId?: string }) {
                 <p className="section-label">Agent 对话</p>
                 <h1>一起完成这个项目</h1>
                 <p className="project-description">
-                  需求、计划、工具执行与交付记录。
+                  查看本次计划、实时进展和交付结果。
                 </p>
                 {project && (
                   <div className="activity">
@@ -507,19 +541,29 @@ export function Studio({ projectId }: { projectId?: string }) {
                     </div>
                   </div>
                 )}
-                <div className="run-history">
+                <div
+                  className="run-history"
+                  ref={runHistory}
+                  onScroll={({ currentTarget }) => {
+                    followingProgress.current =
+                      currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 48;
+                  }}
+                >
                   {[...runs].reverse().map((run) => (
                     <article className="run-card" key={run.id}>
                       <p className="run-request">{run.request}</p>
-                      {run.id === activeRun?.id && (
+                      {run.id === activeRun?.id && (reconnectingRunId === run.id || liveTrace?.runId !== run.id) && (
                         <p className="run-status" role="status">
                           {reconnectingRunId === run.id
                             ? "正在重新连接任务进度"
-                            : run.status === "queued" && !liveEvents.length
-                              ? "正在等待执行"
-                              : summarizeRunProgress(liveEvents).current}
+                            : run.status === "queued" ? "正在等待开始" : "正在准备工作区"}
                         </p>
                       )}
+                      <RunDetails
+                        runId={run.id}
+                        active={run.id === activeRun?.id}
+                        liveEvents={liveTrace?.runId === run.id ? liveTrace.events : noRunEvents}
+                      />
                       {run.status === "failed" && (
                         <p className="run-error">{describeRunFailure(run)}</p>
                       )}
@@ -543,16 +587,6 @@ export function Studio({ projectId }: { projectId?: string }) {
                               </button>
                             )}
                         </div>
-                      )}
-                      {run.id === activeRun?.id && liveEvents.length > 0 && (
-                        <details className="execution-trace">
-                          <summary>查看处理步骤</summary>
-                          <EventList events={liveEvents} />
-                        </details>
-                      )}
-                      {(run.status === "succeeded" ||
-                        run.status === "failed") && (
-                        <RunDetails runId={run.id} />
                       )}
                     </article>
                   ))}
@@ -705,6 +739,13 @@ export function Studio({ projectId }: { projectId?: string }) {
                       </button>
                     </>
                   )}
+                  <button
+                    type="button"
+                    className="project-delete-button"
+                    onClick={() => setDeletionTarget(project)}
+                  >
+                    删除项目
+                  </button>
                 </div>
               )}
               {project && (

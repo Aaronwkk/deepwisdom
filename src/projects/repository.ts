@@ -130,6 +130,51 @@ export async function listProjects(): Promise<
   }));
 }
 
+export async function deleteProject(id: string): Promise<void> {
+  const artifactIds = await transaction(async (client) => {
+    const project = await client.query("SELECT id FROM projects WHERE id = $1 FOR UPDATE", [id]);
+    if (!project.rowCount) return [];
+
+    const active = await client.query(
+      "SELECT 1 FROM runs WHERE project_id = $1 AND status IN ('queued', 'running')",
+      [id],
+    );
+    if (active.rowCount) throw new HttpError(409, "项目有任务正在等待或执行，请等任务结束后再删除。");
+
+    // Release the references from the project and its runs before removing versions.
+    await client.query("UPDATE projects SET head_version_id = NULL WHERE id = $1", [id]);
+    await client.query("UPDATE runs SET base_version_id = NULL, result_version_id = NULL WHERE project_id = $1", [id]);
+    await client.query("DELETE FROM drafts WHERE project_id = $1", [id]);
+    const versions = await client.query<{ artifact_id: string }>(
+      "DELETE FROM versions WHERE project_id = $1 RETURNING artifact_id",
+      [id],
+    );
+    await client.query(
+      "DELETE FROM run_events USING runs WHERE run_events.run_id = runs.id AND runs.project_id = $1",
+      [id],
+    );
+    await client.query("DELETE FROM runs WHERE project_id = $1", [id]);
+    await client.query("DELETE FROM projects WHERE id = $1", [id]);
+    return versions.rows.map(({ artifact_id }) => artifact_id);
+  });
+  if (!artifactIds.length) return;
+
+  // Remove files only after commit, and keep any previews shared by other versions.
+  try {
+    const orphaned = await database().query<{ id: string }>(
+      `SELECT DISTINCT id FROM unnest($1::uuid[]) AS artifact(id)
+       WHERE NOT EXISTS (SELECT 1 FROM versions WHERE artifact_id = artifact.id)`,
+      [artifactIds],
+    );
+    const cleanup = await Promise.allSettled(orphaned.rows.map(({ id }) => discardArtifact(id)));
+    for (const result of cleanup) {
+      if (result.status === "rejected") console.error("Unable to remove deleted project preview", result.reason);
+    }
+  } catch (error) {
+    console.error("Unable to clean up deleted project previews", error);
+  }
+}
+
 export async function getProject(id: string): Promise<ProjectView> {
   const result = await database().query(
     `SELECT p.*, v.source_files, v.artifact_id, v.summary,

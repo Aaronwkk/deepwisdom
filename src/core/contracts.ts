@@ -85,6 +85,7 @@ const acceptanceCheckSchema = z.object({
 export const planSchema = z.object({
   title: z.string().min(1).max(200),
   steps: z.array(z.string().min(1).max(500)).min(1).max(8),
+  deliverables: z.array(z.string().trim().min(1).max(160)).min(1).max(6).optional(),
   checks: z.array(acceptanceCheckSchema).max(4).optional(),
 });
 
@@ -118,6 +119,7 @@ export interface RoleInput {
     message: string;
     toolName?: string;
     details?: string;
+    progress?: { completed: string[]; next: string };
   }) => Promise<void>;
 }
 

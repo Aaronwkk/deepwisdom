@@ -51,6 +51,8 @@ export interface RunEvent {
     durationMs?: number;
     modelCalls?: number;
     attempt?: number;
+    plan?: { title: string; deliverables: string[] };
+    progress?: { completed: string[]; next: string };
     message: string;
   };
 }

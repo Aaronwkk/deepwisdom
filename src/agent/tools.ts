@@ -144,7 +144,7 @@ registerTool({
 registerTool({
   name: "update_plan",
   description:
-    "Report concise implementation progress and the next concrete step.",
+    "Update the user's live progress with newly completed features and the next user-facing step. Use the language of the request and describe visible outcomes and user journeys.",
   schema: z.object({
     completed: z.array(z.string().max(300)).max(8),
     next: z.string().max(500),
@@ -155,6 +155,7 @@ registerTool({
       message: [...value.completed.map((item) => `✓ ${item}`), value.next].join(
         "\n",
       ),
+      progress: value,
     });
     return value;
   },
@@ -221,7 +222,7 @@ registerTool({
 registerTool({
   name: "finish_task",
   description:
-    "Deliver a concise user-facing change summary after building and inspecting the latest candidate. This does not publish an external site.",
+    "Summarize what changed for the user and any user-visible limitations in the language of the request. Omit file names and tool output. Call after building and inspecting the latest candidate.",
   schema: z.object({ summary: z.string().min(1).max(600) }),
   async execute({ summary }, context) {
     if (context.verifiedRevision !== context.revision)

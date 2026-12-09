@@ -100,6 +100,44 @@ a:focus-visible {
   border-radius: 6px;
   font-size: 12px;
 }
+.project-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px;
+}
+.project-delete-button {
+  padding: 0 8px;
+  min-height: 36px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #8b3c33;
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.project-delete-button:hover {
+  background: #f7e9e4;
+}
+.project-delete-icon {
+  display: grid;
+  place-items: center;
+  min-width: 36px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .project-delete-icon {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .project-row:hover .project-delete-icon,
+  .project-row:focus-within .project-delete-icon,
+  .recent-project:hover .project-delete-icon,
+  .recent-project:focus-within .project-delete-icon {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 .project-link > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -259,6 +297,17 @@ a:focus-visible {
   grid-template-columns: repeat(2, 1fr);
   gap: 12px;
 }
+.recent-project {
+  position: relative;
+  min-width: 0;
+}
+.recent-project .project-delete-button {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  min-height: 44px;
+  min-width: 44px;
+}
 .recent-grid a {
   background: #f4f5ef;
   border: 1px solid var(--line);
@@ -275,6 +324,7 @@ a:focus-visible {
 .recent-grid strong {
   font-size: 12px;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 .recent-grid a > span:last-child {
   font-size: 10px;
@@ -467,6 +517,7 @@ a:focus-visible {
   .brand-suffix,
   .nav-label,
   .nav-empty,
+  .project-row,
   .project-link {
     display: none;
   }
@@ -1302,11 +1353,69 @@ a:focus-visible {
   color: #586b50;
   margin-top: 8px;
 }
+.project-delete-dialog {
+  width: min(420px, calc(100% - 32px));
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 12px 36px #273d3329;
+}
+.project-delete-dialog::backdrop {
+  background: #1e29265c;
+}
+.project-delete-dialog h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+}
+.project-delete-dialog p {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.project-delete-error {
+  color: #8b3c33;
+}
+.project-delete-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.project-delete-actions button {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.project-delete-actions .project-delete-confirm {
+  border-color: #963e34;
+  background: #963e34;
+  color: #fff;
+}
 .execution-trace > summary {
   cursor: pointer;
+  font-weight: 600;
 }
-.trace-empty {
-  margin-bottom: 0;
+.run-plan {
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: #f6f8f1;
+  border-radius: 8px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.run-plan p {
+  margin: 4px 0 0;
+}
+.run-plan ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
 }
 .version-toolbar {
   display: flex;
@@ -1318,6 +1427,9 @@ a:focus-visible {
   background: var(--canvas);
   color: var(--green);
   font-size: 12px;
+}
+.version-toolbar .project-delete-button {
+  margin-inline-start: auto;
 }
 .version-toolbar label {
   display: flex;

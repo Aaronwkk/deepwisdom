@@ -4,6 +4,7 @@ import { setTimeout } from "node:timers/promises";
 import { loadRunContext } from "../src/agent/context";
 import { executeRun } from "../src/agent/execute-run";
 import { executeGraph } from "../src/agent/graph";
+import { AgentError } from "../src/agent/model";
 import type { AgentPlan, SourceFile } from "../src/core/contracts";
 import { roles, workflows } from "../src/core/extensions";
 import { database } from "../src/db/client";
@@ -12,10 +13,12 @@ import { eventsAfter, failRun } from "../src/runs/repository";
 
 const workflow = { id: "acceptance-smoke", version: 1 };
 const planner = { id: "acceptance-smoke-plan", version: 1 } as const;
+const designer = { id: "designer", version: 999 } as const;
 const generator = { id: "acceptance-smoke-generator", version: 1 } as const;
 const reviewer = { id: "acceptance-smoke-review", version: 1 } as const;
 const plan: AgentPlan = {
   title: "预约排序和筛选验收",
+  deliverables: ["按日期排列预约", "按状态筛选预约"],
   steps: ["核实按日期降序，切换筛选后已隐藏的记录消失"],
   checks: [
     {
@@ -73,6 +76,9 @@ async function smoke() {
   roles.register({ ...planner, capability: "plan", async invoke() {
     return { kind: "plan", ...plan };
   } });
+  roles.register({ ...designer, capability: "context", async invoke() {
+    throw new AgentError("DESIGN_INVALID", "页面布局结果无法使用");
+  } });
   roles.register({ ...generator, capability: "generate", async invoke(input) {
     if (input.request === "timeout") {
       input.onModelCall?.();
@@ -103,6 +109,7 @@ async function smoke() {
   workflows.register({
     ...workflow,
     roles: { plan: planner, generate: generator, review: reviewer },
+    preparation: [planner, designer],
     maxRepairs: 1,
   });
 
@@ -126,7 +133,16 @@ async function smoke() {
     await failRun(sort, "SMOKE_FAILED", "排序验收结束");
   }
   assert.match(repaired[0], /预约按日期降序/);
-  assert.ok((await eventsAfter(sort, 0)).some((event) => event.type === "repair_requested"));
+  const sortEvents = await eventsAfter(sort, 0);
+  assert.deepEqual(sortEvents.find(({ type }) => type === "plan_ready")?.payload.plan?.deliverables, plan.deliverables);
+  assert.ok(sortEvents.some(({ type }) => type === "repair_requested"));
+  const skippedDesign = sortEvents.findIndex(({ type }) => type === "design_skipped");
+  const startedGeneration = sortEvents.findIndex(({ type, payload }) => type === "stage_started" && payload.stage === "generate");
+  assert.ok(skippedDesign >= 0 && startedGeneration > skippedDesign);
+  assert.deepEqual(
+    sortEvents.filter(({ payload }) => payload.message === "预约按日期降序").map(({ type }) => type),
+    ["acceptance_started", "acceptance_failed", "acceptance_started", "acceptance_passed"],
+  );
   const delivered = await getProject(projectId);
   deliveredVersion = delivered.headVersionId;
   assert.notEqual(deliveredVersion, baseline.headVersionId);

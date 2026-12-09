@@ -89,12 +89,25 @@ export async function executeGraph(
               skills: context.skills[role.id] ?? [], diagnostics: [], signal,
             plan, context: roleContext, recentChanges: context.recentChanges, codeReference,
             availableTools: roles.resolve(context.workflow.roles.generate).tools,
-          })), role.id);
+          })), role.id).catch(async (error: unknown) => {
+            if (!plan || role.id !== "designer" || role.capability !== "context" ||
+              !(error instanceof AgentError) || error.code !== "DESIGN_INVALID") throw error;
+            signal.throwIfAborted();
+            await recordEvent(context.runId, "design_skipped", {
+              stage: "handoff",
+              roleId: role.id,
+              message: error.message,
+            });
+            return null;
+          });
+        if (!result) continue;
         if (result.kind === "plan") {
-          plan = { title: result.title, steps: result.steps, checks: result.checks };
+          const { title, steps, checks, deliverables } = result;
+          plan = { title, steps, checks, deliverables };
           await recordEvent(context.runId, "plan_ready", {
             roleId: role.id,
-            message: result.title + "\n" + result.steps.map((step, index) => (index + 1) + ". " + step).join("\n"),
+            message: title + "\n" + steps.map((step, index) => (index + 1) + ". " + step).join("\n"),
+            ...(deliverables ? { plan: { title, deliverables } } : {}),
           });
         } else if (result.kind === "context") {
           roleContext[role.id] = result.data;
@@ -132,6 +145,7 @@ export async function executeGraph(
                   message: event.message,
                   ...(event.toolName ? { toolName: event.toolName } : {}),
                   ...(event.details ? { details: event.details } : {}),
+                  ...(event.progress ? { progress: event.progress } : {}),
                 }),
             }),
           );
@@ -210,8 +224,10 @@ export async function executeGraph(
           return { diagnostics: await verifyArtifact(state.artifactId, signal) };
         }
         for (const check of state.plan.checks) {
+          await recordEvent(context.runId, "acceptance_started", { message: check.description });
           const observation = await inspectArtifact(state.artifactId, signal, check.actions, check.viewport);
           if (observation.diagnostics.length) {
+            await recordEvent(context.runId, "acceptance_failed", { message: check.description });
             return {
               diagnostics: observation.diagnostics.map((diagnostic) => ({
                 ...diagnostic,
@@ -219,6 +235,7 @@ export async function executeGraph(
               })),
             };
           }
+          await recordEvent(context.runId, "acceptance_passed", { message: check.description });
         }
         return { diagnostics: [] };
       }),
