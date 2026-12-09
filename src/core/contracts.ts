@@ -28,6 +28,12 @@ export const skillSchema = z.object({
   stackIds: z.array(z.string()).min(1),
   roleIds: z.array(z.string()).min(1),
   taskKinds: z.array(z.enum(["generate", "edit"])).min(1),
+  source: z.object({
+    repository: z.string().regex(/^[\w.-]+\/[\w.-]+$/).max(220),
+    path: z.string().min(1).max(1200),
+    commit: z.string().regex(/^[a-f0-9]{40}$/i),
+    license: z.string().max(300).optional(),
+  }).optional(),
 });
 export type Skill = z.infer<typeof skillSchema>;
 

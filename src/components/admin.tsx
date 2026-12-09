@@ -59,8 +59,9 @@ async function api(path: string, body?: unknown) {
   return data;
 }
 
-export function Admin() {
+export function Admin({ platformSkills = false }: { platformSkills?: boolean }) {
   const [kind, setKind] = useState<Kind>("skills");
+  const endpoint = platformSkills ? "/api/platform/skills" : `/api/admin/${kind}`;
   const [items, setItems] = useState<Entry[]>([]);
   const [selected, setSelected] = useState<Entry | null>(null);
   const [draft, setDraft] = useState<Skill | Template>(newSkill);
@@ -70,12 +71,13 @@ export function Admin() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [importUrl, setImportUrl] = useState("");
   const [publishedPreview, setPublishedPreview] = useState<unknown>(null);
   const load = useCallback(async () => {
-    const data = (await api(`/api/admin/${kind}`)) as Entry[];
+    const data = (await api(endpoint)) as Entry[];
     setItems(data);
     return data;
-  }, [kind]);
+  }, [endpoint]);
   function choose(item: Entry | null) {
     const definition =
       item?.draft ?? (kind === "skills" ? newSkill : newTemplate);
@@ -118,6 +120,34 @@ export function Admin() {
     load().catch((reason: Error) => setError(reason.message));
   }, [kind, load]);
 
+  async function importSkill(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const imported = (await api("/api/platform/skill-import", { url: importUrl })) as Skill;
+      const existing = items.find(({ draft }) =>
+        "body" in draft && draft.source?.repository === imported.source?.repository &&
+        draft.source?.path === imported.source?.path,
+      );
+      choose(existing ?? null);
+      const existingDraft = existing?.draft;
+      setDraft(existingDraft && "body" in existingDraft ? {
+        ...existingDraft,
+        name: imported.name,
+        description: imported.description,
+        body: imported.body,
+        source: imported.source,
+      } : imported);
+      setNotice("已载入 GitHub 内容。确认适用范围后保存草稿。");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "导入失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function save(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -136,7 +166,7 @@ export function Admin() {
               stackId: (draft as Template).stackId,
             }
           : draft;
-      await api(`/api/admin/${kind}`, {
+      await api(endpoint, {
         revision: selected?.revision ?? 0,
         definition,
       });
@@ -155,7 +185,7 @@ export function Admin() {
     setError("");
     setNotice("");
     try {
-      await api(`/api/admin/${kind}/${encodeURIComponent(selected.id)}`, {
+      await api(`${endpoint}/${encodeURIComponent(selected.id)}`, {
         revision: selected.revision,
         action,
         version,
@@ -189,9 +219,10 @@ export function Admin() {
       <header className="admin-header">
         <div>
           <a href="/">← 工作空间</a>
-          <h1>管理空间</h1>
-          <p>维护应用构建所需的技能与模板。</p>
+          <h1>{platformSkills ? "平台 Skills" : "管理空间"}</h1>
+          <p>{platformSkills ? "管理供各项目 Agent 使用的 Skill 和版本。" : "维护应用构建所需的技能与模板。"}</p>
         </div>
+        {!platformSkills && (
         <button
           className="subtle"
           onClick={async () => {
@@ -201,7 +232,9 @@ export function Admin() {
         >
           退出登录
         </button>
+        )}
       </header>
+      {!platformSkills && (
       <div className="admin-tabs">
         {(["skills", "templates"] as Kind[]).map((value) => (
           <button
@@ -213,6 +246,7 @@ export function Admin() {
           </button>
         ))}
       </div>
+      )}
       <div className="admin-layout">
         <aside className="catalog-list">
           <input
@@ -253,6 +287,21 @@ export function Admin() {
           ))}
         </aside>
         <section className="catalog-detail">
+          {platformSkills && (
+            <form className="skill-import" onSubmit={importSkill}>
+              <label>
+                从 GitHub 导入
+                <input
+                  type="url"
+                  required
+                  value={importUrl}
+                  onChange={(event) => setImportUrl(event.target.value)}
+                  placeholder="https://github.com/…/blob/…/SKILL.md"
+                />
+              </label>
+              <button type="submit" disabled={busy}>预览导入</button>
+            </form>
+          )}
           <form onSubmit={save}>
             <div className="detail-heading">
               <h2>
@@ -297,6 +346,17 @@ export function Admin() {
             </label>
             {"body" in draft ? (
               <>
+                {draft.source && (
+                  <p className="field-help">
+                    来源 · <a
+                      href={`https://github.com/${draft.source.repository}/blob/${draft.source.commit}/${draft.source.path.split("/").map(encodeURIComponent).join("/")}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >{draft.source.repository} / {draft.source.path}</a>
+                    {" · "}{draft.source.commit.slice(0, 10)}
+                    {draft.source.license && ` · ${draft.source.license}`}
+                  </p>
+                )}
                 <div className="field-row">
                   <label>
                     技术栈
@@ -438,7 +498,7 @@ export function Admin() {
                       try {
                         setPublishedPreview(
                           await api(
-                            `/api/admin/${kind}/${encodeURIComponent(selected.id)}?version=${version}`,
+                            `${endpoint}/${encodeURIComponent(selected.id)}?version=${version}`,
                           ),
                         );
                       } catch (reason) {

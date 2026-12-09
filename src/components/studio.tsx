@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ProjectFiles } from "./project-files";
 import { EventList, RunDetails } from "./run-details";
@@ -383,10 +384,10 @@ export function Studio({ projectId }: { projectId?: string }) {
           <span className="brand-mark">a</span>atoms
           <span className="brand-suffix">studio</span>
         </a>
-        <a className="new-project" href="/">
-          <span>＋</span> 创建项目
-        </a>
         <p className="nav-label">工作空间</p>
+        <a className="project-link" href="/platform/skills">
+          平台 Skills
+        </a>
         {isAdmin && (
           <a className="project-link" href="/admin">
             管理 Skills 与模板
@@ -421,15 +422,16 @@ export function Studio({ projectId }: { projectId?: string }) {
         <header className="topbar">
           <span>
             {projectId && (
-              <a className="back-home" href="/" aria-label="返回项目列表">
+              <Link className="back-home" href="/" aria-label="返回项目列表">
                 ‹
-              </a>
+              </Link>
             )}
             {project?.name ?? "工作空间"}
             <span className="breadcrumb"> / {project ? "编辑器" : "概览"}</span>
           </span>
           {projectId ? (
             <div className="workspace-actions">
+              <Link className="subtle" href="/">＋ 创建项目</Link>
               <button
                 className="subtle"
                 onClick={() => setChatVisible(!chatVisible)}
@@ -439,7 +441,7 @@ export function Studio({ projectId }: { projectId?: string }) {
               {isAdmin && <a href="/admin">管理</a>}
             </div>
           ) : (
-            <span className="workspace-label">Atoms Studio</span>
+            <a className="workspace-label" href="/platform/skills">平台 Skills</a>
           )}
         </header>
         {error && (

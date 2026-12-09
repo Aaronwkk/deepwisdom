@@ -86,21 +86,6 @@ a:focus-visible {
   font-weight: 400;
   color: var(--muted);
 }
-.new-project {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 40px;
-  padding: 12px 14px;
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  font-size: 12px;
-}
-.new-project > span {
-  font-size: 20px;
-  line-height: 16px;
-}
 .nav-label {
   font-size: 10px;
   color: var(--muted);
@@ -505,14 +490,6 @@ a:focus-visible {
   .project-link {
     display: none;
   }
-  .new-project {
-    font-size: 0;
-    padding: 12px;
-    justify-content: center;
-  }
-  .new-project span {
-    font-size: 22px;
-  }
   .topbar {
     padding: 0 18px;
     height: 60px;
@@ -802,6 +779,27 @@ a:focus-visible {
   background: #f6f8f2;
   color: #8a9681;
 }
+.skill-import {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  padding-bottom: 20px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.skill-import label {
+  flex: 1 1 240px;
+  margin-bottom: 0;
+  min-width: 0;
+}
+.skill-import button {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f5f7ef;
+  color: #4f6d43;
+}
 .field-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1004,6 +1002,8 @@ a:focus-visible {
   display: flex;
   gap: 20px;
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 11px;
   color: var(--muted);
 }
@@ -1278,21 +1278,53 @@ a:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
-  padding: 8px 16px;
+  padding: 8px 20px;
   border-bottom: 1px solid var(--line);
-  color: #52624d;
+  background: var(--canvas);
+  color: var(--green);
   font-size: 12px;
 }
 .version-toolbar label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   max-width: 100%;
+  font-weight: 500;
   white-space: nowrap;
 }
 .version-toolbar select {
+  appearance: none;
+  width: clamp(145px, 36vw, 252px);
+  min-height: 34px;
   min-width: 0;
-  max-width: min(48vw, 260px);
+  padding: 5px 30px 5px 10px;
+  border: 1px solid #cdd8cd;
+  border-radius: 6px;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--green) 50%) right 15px center / 4px 4px no-repeat,
+    linear-gradient(135deg, var(--green) 50%, transparent 50%) right 11px center / 4px 4px no-repeat,
+    white;
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+.version-toolbar select:hover {
+  border-color: #8da993;
+}
+.version-toolbar select:focus-visible {
+  outline: 2px solid #648c6b;
+  outline-offset: 2px;
+}
+.version-toolbar > span[role="alert"] {
+  color: #894928;
+}
+@media (forced-colors: active) {
+  .version-toolbar select {
+    appearance: auto;
+    padding-right: 10px;
+    background: Canvas;
+  }
 }
 .is-editor .topbar > span:first-child {
   min-width: 0;

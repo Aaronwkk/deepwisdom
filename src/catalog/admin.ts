@@ -24,6 +24,16 @@ export async function catalogList(kind: CatalogKind) {
   return result.rows;
 }
 
+export async function catalogVersion(kind: CatalogKind, id: string, value: unknown) {
+  const version = z.coerce.number().int().positive().parse(value);
+  const result = await database().query(
+    "SELECT definition FROM catalog_versions WHERE kind = $1 AND item_id = $2 AND version = $3",
+    [sqlKind(kind), id, version],
+  );
+  if (!result.rowCount) throw new HttpError(404, "版本不存在。");
+  return result.rows[0].definition;
+}
+
 export async function saveCatalogDraft(kind: CatalogKind, input: unknown) {
   const body = z
     .object({

@@ -9,7 +9,8 @@ export async function coordinate(input: RoleInput): Promise<RoleOutput> {
     {
       role: "system",
       content:
-        "Turn the current user request into a short plan and call submit_plan. Use recentChanges as background. Steps are plain strings. When the request or established UI gives stable labels and expected behavior, add reproducible browser checks. Each check starts with a fresh page and includes its own setup and an assertion. For sorting, add distinct rows and assert their order, using the row names. For retained filtering, assert the relevant rows appear and disappear. Use labels from the request or prior changes, and specify any new labels in the plan so engineering can implement them. Omit browser checks when selectors or expected results cannot be determined reliably. Preserve existing functionality.",
+        "Turn the current user request into a short plan and call submit_plan. Use recentChanges as background. Steps are plain strings. When the request or established UI gives stable labels and expected behavior, add reproducible browser checks. Each check starts with a fresh page and includes its own setup and an assertion. For sorting, add distinct rows and assert their order, using the row names. For retained filtering, assert the relevant rows appear and disappear. Use labels from the request or prior changes, and specify any new labels in the plan so engineering can implement them. Omit browser checks when selectors or expected results cannot be determined reliably. Preserve existing functionality." +
+        (input.skills.length ? "\nSkills:\n" + input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n") : ""),
     },
     {
       role: "user",
