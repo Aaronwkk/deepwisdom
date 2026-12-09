@@ -1260,6 +1260,27 @@ a:focus-visible {
 .trace-empty {
   margin-bottom: 0;
 }
+.version-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  color: #52624d;
+  font-size: 12px;
+}
+.version-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.version-toolbar select {
+  min-width: 0;
+  max-width: min(48vw, 260px);
+}
 .is-editor .topbar > span:first-child {
   min-width: 0;
   max-width: 75%;

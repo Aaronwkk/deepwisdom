@@ -21,6 +21,43 @@ export interface ProjectView {
   writablePaths: string[];
 }
 
+export interface VersionSummary {
+  id: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface VersionView extends VersionSummary {
+  files: SourceFile[];
+  previewUrl: string;
+}
+
+export async function listProjectVersions(projectId: string): Promise<VersionSummary[]> {
+  const result = await database().query(
+    `SELECT v.id, v.summary, v.created_at
+     FROM projects p LEFT JOIN versions v ON v.project_id = p.id
+     WHERE p.id = $1 ORDER BY v.created_at DESC, v.id DESC`,
+    [projectId],
+  );
+  if (!result.rowCount) throw new HttpError(404, "项目不存在。");
+  return result.rows.filter((row) => row.id).map((row) => ({
+    id: row.id, summary: row.summary, createdAt: row.created_at.toISOString(),
+  }));
+}
+
+export async function getProjectVersion(projectId: string, versionId: string): Promise<VersionView> {
+  const result = await database().query(
+    "SELECT id, summary, created_at, source_files, artifact_id FROM versions WHERE project_id = $1 AND id = $2",
+    [projectId, versionId],
+  );
+  if (!result.rowCount) throw new HttpError(404, "项目版本不存在。");
+  const row = result.rows[0];
+  return {
+    id: row.id, summary: row.summary, createdAt: row.created_at.toISOString(),
+    files: row.source_files, previewUrl: previewUrl(row.artifact_id),
+  };
+}
+
 export async function createProject(
   name: string,
   templateId: string,

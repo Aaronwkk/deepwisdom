@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ProjectFiles } from "./project-files";
 import { EventList, RunDetails } from "./run-details";
 import { isWritablePath } from "../projects/paths";
-import type { ProjectView } from "../projects/repository";
+import type { ProjectView, VersionSummary, VersionView } from "../projects/repository";
 import type { RunEvent, RunView } from "../runs/contracts";
 import { describeRunFailure, summarizeRunProgress } from "../runs/presentation";
 import type { SourceFile } from "../core/contracts";
@@ -22,6 +22,11 @@ export function Studio({ projectId }: { projectId?: string }) {
   const router = useRouter();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<ProjectView | null>(null);
+  const [versions, setVersions] = useState<VersionSummary[]>([]);
+  const [historicalVersion, setHistoricalVersion] = useState<VersionView | null>(null);
+  const [pendingVersionId, setPendingVersionId] = useState<string | null>(null);
+  const [versionError, setVersionError] = useState("");
+  const versionRequest = useRef<AbortController | null>(null);
   const [name, setName] = useState("");
   const [tab, setTab] = useState<"preview" | "code">("preview");
   const [codeOpened, setCodeOpened] = useState(false);
@@ -55,6 +60,8 @@ export function Studio({ projectId }: { projectId?: string }) {
   );
   const liveEvents =
     activeRun && liveTrace?.runId === activeRun.id ? liveTrace.events : [];
+  const headVersionId = project?.headVersionId;
+  const viewingHistory = !!historicalVersion;
 
   const loadRuns = useCallback(async () => {
     if (!projectId) return;
@@ -105,7 +112,54 @@ export function Studio({ projectId }: { projectId?: string }) {
   }, [loadProject, loadRuns]);
 
   useEffect(() => {
+    return () => versionRequest.current?.abort();
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!projectId || !headVersionId) return;
+    const controller = new AbortController();
+    fetch(`/api/projects/${projectId}/versions`, { signal: controller.signal })
+      .then(readResponse<VersionSummary[]>)
+      .then((items) => {
+        if (!controller.signal.aborted) setVersions(items);
+      })
+      .catch((reason: Error) => {
+        if (!controller.signal.aborted) setVersionError(reason.message);
+      });
+    return () => controller.abort();
+  }, [projectId, headVersionId]);
+
+  async function openVersion(versionId: string) {
     if (!project) return;
+    versionRequest.current?.abort();
+    setVersionError("");
+    setTab("preview");
+    if (selecting) toggleSelection();
+    setSelection(null);
+    if (versionId === project.headVersionId) {
+      setHistoricalVersion(null);
+      setPendingVersionId(null);
+      return;
+    }
+    const controller = new AbortController();
+    versionRequest.current = controller;
+    setPendingVersionId(versionId);
+    try {
+      const version = await fetch(`/api/projects/${project.id}/versions/${versionId}`, {
+        signal: controller.signal,
+      }).then(readResponse<VersionView>);
+      if (!controller.signal.aborted) setHistoricalVersion(version);
+    } catch (reason) {
+      if (!controller.signal.aborted) {
+        setVersionError(reason instanceof Error ? reason.message : "读取版本失败。");
+      }
+    } finally {
+      if (!controller.signal.aborted) setPendingVersionId(null);
+    }
+  }
+
+  useEffect(() => {
+    if (!project || viewingHistory) return;
     const sessionId = new URL(project.previewUrl).pathname.split("/")[4];
     function receive(event: MessageEvent) {
       if (
@@ -128,10 +182,10 @@ export function Studio({ projectId }: { projectId?: string }) {
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [project]);
+  }, [project, viewingHistory]);
 
   function toggleSelection() {
-    if (!project) return;
+    if (!project || viewingHistory) return;
     const enabled = !selecting;
     setSelecting(enabled);
     previewFrame.current?.contentWindow?.postMessage(
@@ -179,7 +233,7 @@ export function Studio({ projectId }: { projectId?: string }) {
 
   async function submitRequest(event: React.FormEvent) {
     event.preventDefault();
-    if (!project) return;
+    if (!project || viewingHistory) return;
     if (dirty || draftRevision) {
       setError("请先应用或丢弃手工草稿。");
       return;
@@ -450,12 +504,13 @@ export function Studio({ projectId }: { projectId?: string }) {
                               {run.summary.replaceAll("\\n", "\n")}
                             </p>
                           )}
-                          {run.resultVersionId &&
-                            run.resultVersionId === project?.headVersionId && (
+                          {run.resultVersionId && (
                               <button
                                 type="button"
                                 className="run-preview-link"
-                                onClick={() => setTab("preview")}
+                                onClick={() => {
+                                  if (run.resultVersionId) void openVersion(run.resultVersionId);
+                                }}
                               >
                                 查看预览 ↗
                               </button>
@@ -500,7 +555,7 @@ export function Studio({ projectId }: { projectId?: string }) {
                   <button
                     className="primary"
                     disabled={
-                      !project || busy || !!activeRun || !request.trim()
+                      !project || viewingHistory || busy || !!activeRun || !request.trim()
                     }
                   >
                     {activeRun ? "正在处理…" : "发送需求 ↗"}
@@ -559,7 +614,7 @@ export function Studio({ projectId }: { projectId?: string }) {
                 </div>
                 {project && (
                   <div className="preview-actions">
-                    {tab === "preview" && (
+                    {tab === "preview" && !viewingHistory && (
                       <button
                         className={
                           selecting ? "select-element active" : "select-element"
@@ -572,7 +627,7 @@ export function Studio({ projectId }: { projectId?: string }) {
                     )}
                     <button
                       className="subtle"
-                      disabled={dirty}
+                      disabled={dirty || viewingHistory}
                       onClick={() =>
                         loadProject().catch((reason: Error) =>
                           setError(reason.message),
@@ -585,18 +640,48 @@ export function Studio({ projectId }: { projectId?: string }) {
                 )}
               </div>
               {project && (
+                <div className="version-toolbar">
+                  <label>
+                    版本历史
+                    <select
+                      value={pendingVersionId ?? historicalVersion?.id ?? project.headVersionId}
+                      onChange={(event) => void openVersion(event.target.value)}
+                    >
+                      <option value={project.headVersionId}>当前版本</option>
+                      {versions.map((version, index) =>
+                        version.id === project.headVersionId ? null : (
+                          <option key={version.id} value={version.id}>
+                            版本 {versions.length - index} · {version.summary.slice(0, 32)}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </label>
+                  {pendingVersionId && <span role="status">正在打开版本…</span>}
+                  {versionError && <span role="alert">{versionError}</span>}
+                  {viewingHistory && (
+                    <>
+                      <span>历史版本 · 只读</span>
+                      <button type="button" className="subtle" onClick={() => void openVersion(project.headVersionId)}>
+                        返回当前版本
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+              {project && (
                 <iframe
                   style={{ display: tab === "preview" ? "block" : "none" }}
                   ref={previewFrame}
                   title="应用预览"
                   className="preview-frame"
-                  src={project.previewUrl}
+                  src={historicalVersion?.previewUrl ?? project.previewUrl}
                   sandbox="allow-scripts allow-forms"
                   referrerPolicy="no-referrer"
                 />
               )}
               {project && codeOpened && (
-                <div className="code-workspace" style={{ display: tab === "code" ? "flex" : "none" }}>
+                <div className="code-workspace" style={{ display: tab === "code" && !viewingHistory ? "flex" : "none" }}>
                   <div className="draft-toolbar">
                     <span role="status">
                       {dirty
@@ -663,6 +748,19 @@ export function Studio({ projectId }: { projectId?: string }) {
                         ),
                       )
                     }
+                  />
+                </div>
+              )}
+              {historicalVersion && tab === "code" && (
+                <div className="code-workspace">
+                  <ProjectFiles
+                    key={historicalVersion.id}
+                    projectId={historicalVersion.id}
+                    files={historicalVersion.files}
+                    baseFiles={historicalVersion.files}
+                    writable={() => false}
+                    disabled
+                    onChange={() => {}}
                   />
                 </div>
               )}
