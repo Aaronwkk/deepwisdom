@@ -6,9 +6,9 @@
 
 - **Atoms 面向从想法到上线的完整流程。** 用户可以用自然语言起步，通过聊天、预览和代码编辑器迭代，再接入登录、数据库、支付和托管。发布后还能查看 GA4 数据，并按需使用 SEO 或广告相关能力。 [Atoms 官网](https://atoms.dev/zh/) · [AI 智能体](https://atoms.dev/zh/ai-agents) · [分析概览](https://help.atoms.dev/zh/articles/12129580-analytics-overview)
 - **Editor 将生成结果变成可操作的项目。** 用户可以在预览上选元素，组合属性修改与提示词，再发送给 Agent。执行过程可展开，完成后有版本卡片，历史版本可预览、恢复或克隆。文档还明确区分临时预览、项目改动和公开发布三个状态。 [项目聊天](https://help.atoms.dev/zh/articles/12129550-project-chat) · [可视化编辑与预览](https://help.atoms.dev/zh/articles/12129553-design-and-preview) · [项目历史记录](https://help.atoms.dev/zh/articles/12129557-project-history)
-- **本地案例最值得分析的是构建后的验证。** `1.md` 记录了 lint 和 build 均通过、开发预览仍白屏的情况。据该记录，Agent 继续检查模块响应，定位样式配置，修复后重新截图。单次案例反映了检查路径，尚无法判断其成功率。 [本地构建记录](./1.md)
+- **本地案例最值得分析的是构建后的验证。** 本地构建记录记载了 lint 和 build 均通过、开发预览仍白屏的情况。据该记录，Agent 继续检查模块响应，定位样式配置，修复后重新截图。单次案例反映了检查路径，尚无法判断其成功率。 [本地构建记录](../delivery/demo-build-record.md)
 
-指定会话本次访问跳转到登录页，因此该会话的 Editor、历史消息及交付结果未实测。仓库中的 `1.md` 是一次构建过程的文字记录，结尾在描述上下文管理时截断，未附 Agent 源码、完整工具事件或截图。下文分别引用官方资料与本地案例，架构推断及待实测项目均明确标注。 [指定会话](https://atoms.dev/zh/chat/0a43f23b7db64b6194c64731141fa79d?block=Editor) · [本地构建记录](./1.md)
+指定会话本次访问跳转到登录页，因此该会话的 Editor、历史消息及交付结果未实测。仓库中的构建记录结尾在描述上下文管理时截断，未附 Agent 源码、完整工具事件或截图。下文分别引用官方资料与本地案例，架构推断及待实测项目均明确标注。 [指定会话](https://atoms.dev/zh/chat/0a43f23b7db64b6194c64731141fa79d?block=Editor) · [本地构建记录](../delivery/demo-build-record.md)
 
 ## 目标用户与付费场景
 
@@ -35,7 +35,7 @@
 | 执行过程可见 | 展开活动卡片查看步骤，以及读文件、写代码、运行终端、生成图片和检查渲染页面等工具活动。完成后查看变更总结和版本卡片。 | 文档展示工具活动与结果呈现，工具权限和事件留存范围待实测。 [项目聊天](https://help.atoms.dev/zh/articles/12129550-project-chat) |
 | 可视化编辑 | 在 Preview 中点选文本、媒体、容器或图标，修改颜色、字号、对齐、圆角等支持的属性。可附提示词，一次最多固定五个草稿，再按顺序发送。Theme 支持统一调色板、排版等样式，主题可导入和导出。 | 结构化修改先体现在临时预览中，Agent 应用成功后进入工作版本。桌面与移动端可切换核验。 [可视化编辑与预览](https://help.atoms.dev/zh/articles/12129553-design-and-preview) |
 | 代码与版本 | 浏览文件树、手动编辑源文件、审阅差异、把文件加入聊天上下文，下载文件、文件夹或项目。可加载旧版预览、恢复到旧版，或从该版克隆新项目。官网另列出 GitHub 同步。 | 下载项目可能需要符合条件的付费套餐。GitHub 同步方向、冲突处理及版本恢复的数据范围待实测。 [代码和文件](https://help.atoms.dev/zh/articles/12129559-code-and-files) · [项目历史记录](https://help.atoms.dev/zh/articles/12129557-project-history) · [AI 智能体](https://atoms.dev/zh/ai-agents) |
-| 云后端与变现 | Atoms Cloud 提供数据库、认证、文件存储、密钥管理、应用内 AI、邮件和任务。官网列出 Stripe 支付，帮助中心列出设置和测试支付的指南。 | 本地 Demo 使用浏览器存储，没有涉及这些云能力。 [Atoms Cloud](https://help.atoms.dev/zh/articles/12129561-atoms-cloud) · [Atoms 官网](https://atoms.dev/zh/) · [本地构建记录](./1.md) |
+| 云后端与变现 | Atoms Cloud 提供数据库、认证、文件存储、密钥管理、应用内 AI、邮件和任务。官网列出 Stripe 支付，帮助中心列出设置和测试支付的指南。 | 本地 Demo 使用浏览器存储，没有涉及这些云能力。 [Atoms Cloud](https://help.atoms.dev/zh/articles/12129561-atoms-cloud) · [Atoms 官网](https://atoms.dev/zh/) · [本地构建记录](../delivery/demo-build-record.md) |
 | 外部连接器 | 在构建时使用外部上下文，或向发布后的应用添加功能。帮助中心举例包括 GitHub、Supabase、Stripe，也描述了读取 Drive 或 Linear 等信息的场景。 | 能力由连接器、账户权限及版本决定。外部创建或更新可能出现确认界面。 [帮助中心](https://help.atoms.dev/zh) · [连接并管理集成](https://help.atoms.dev/zh/articles/12129568-integrations) |
 | 部署与共享 | 发布到平台托管的公开 URL，可选自定义域名。修改后使用 Update 更新线上，文档也描述了分享权限和下线。 | 项目编辑与公开发布分别操作。自定义域名列入 Pro 套餐。 [发布项目](https://help.atoms.dev/zh/articles/12129577-publish-your-project) · [帮助中心](https://help.atoms.dev/zh) · [定价](https://atoms.dev/zh/pricing) |
 | 调研与增长 | Iris 用于需求和市场研究，Sarah 支持 SEO，Adrian 面向 Google Ads，David 面向数据分析。项目 Analytics 面板可查看 GA4 已处理的报告。 | Analytics 依赖已发布站点及 GA4 媒体资源，并受套餐条件约束。Ads 和 SEO 的自动化程度待实测。 [AI 智能体](https://atoms.dev/zh/ai-agents) · [分析概览](https://help.atoms.dev/zh/articles/12129580-analytics-overview) |
@@ -62,7 +62,7 @@
 
 ### 一次 Demo 如何完成
 
-下表复述本地记录中的执行顺序。每一步的实际工具调用、耗时和输出文件均未取得独立实测证据。 [本地构建记录](./1.md)
+下表复述本地记录中的执行顺序。每一步的实际工具调用、耗时和输出文件均未取得独立实测证据。 [本地构建记录](../delivery/demo-build-record.md)
 
 | 阶段 | 本地记录描述 | 为什么有用 |
 | --- | --- | --- |
@@ -76,9 +76,9 @@
 
 ### 执行循环与项目状态
 
-本地记录把核心机制描述为 **ReAct**，即 Agent 根据当前信息选择下一步，调用工具，读取返回结果，再决定继续修改、重复验证或交付。在白屏案例中，`500` 和自定义样式报错为下一次修改提供了比「构建成功」更具体的信号。记录还描述了独立读取可并行、有前置依赖的调用须等待，并提到显式管理上下文。由于原文截断，现有项目文件、进度文件及工具结果如何被加载、压缩或跨轮保留仍待核实。 [本地构建记录](./1.md)
+本地记录把核心机制描述为 **ReAct**，即 Agent 根据当前信息选择下一步，调用工具，读取返回结果，再决定继续修改、重复验证或交付。在白屏案例中，`500` 和自定义样式报错为下一次修改提供了比「构建成功」更具体的信号。记录还描述了独立读取可并行、有前置依赖的调用须等待，并提到显式管理上下文。由于原文截断，现有项目文件、进度文件及工具结果如何被加载、压缩或跨轮保留仍待核实。 [本地构建记录](../delivery/demo-build-record.md)
 
-**Harness** 是模型外负责提供工具、管理运行状态和判断任务能否继续的执行层。结合公开界面，可将 Atoms 的用户可见链路概括如下。各节点是根据文档和案例整理的行为，平台内部的进程部署及调用协议未披露。 [项目聊天](https://help.atoms.dev/zh/articles/12129550-project-chat) · [可视化编辑与预览](https://help.atoms.dev/zh/articles/12129553-design-and-preview) · [发布项目](https://help.atoms.dev/zh/articles/12129577-publish-your-project) · [本地构建记录](./1.md)
+**Harness** 是模型外负责提供工具、管理运行状态和判断任务能否继续的执行层。结合公开界面，可将 Atoms 的用户可见链路概括如下。各节点是根据文档和案例整理的行为，平台内部的进程部署及调用协议未披露。 [项目聊天](https://help.atoms.dev/zh/articles/12129550-project-chat) · [可视化编辑与预览](https://help.atoms.dev/zh/articles/12129553-design-and-preview) · [发布项目](https://help.atoms.dev/zh/articles/12129577-publish-your-project) · [本地构建记录](../delivery/demo-build-record.md)
 
 ```mermaid
 flowchart LR

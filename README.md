@@ -1,6 +1,10 @@
 # Atoms Studio
 
-用户描述要构建或修改的应用，协调 Agent 规划任务，工程 Agent 操作项目工具并观察执行结果，审查 Agent 核对改动。构建与浏览器验证通过后交付成功版本。工作台提供对话、工具活动、Preview、工程文件树、搜索、多文件 Monaco 编辑与元素点选。 [当前开发目标](./Agent%20框架开发目标.md) · [竞品用户场景](./Atoms%20竞品分析.md)
+用户描述要构建或修改的应用，协调 Agent 规划任务，工程 Agent 操作项目工具并观察执行结果，审查 Agent 核对改动。构建与浏览器验证通过后交付成功版本。工作台提供对话、工具活动、Preview、工程文件树、搜索、多文件 Monaco 编辑与元素点选。 [当前开发目标](./docs/product/agent-framework-goals.md) · [竞品用户场景](./docs/product/atoms-competitive-analysis.md)
+
+## 项目文档
+
+[文档目录](./docs/README.md)汇总产品目标、架构实现、首版计划和验收材料。
 
 ## 本地启动
 
@@ -42,7 +46,7 @@ npm run dev
 
 ## Agent 执行与扩展
 
-从聊天提交到预览交付的流程图和源码索引见 [Agent 工作流实现](./Agent%20工作流实现.md)。
+从聊天提交到预览交付的流程图和源码索引见 [Agent 工作流实现](./docs/architecture/agent-workflow.md)。
 
 新项目首次生成默认走 `web-app-design@1`，协调角色规划后由设计角色提供页面结构和移动端约束。已有版本上的续改默认走 `web-app@2`。提交生成任务时也可以用 `workflow: "design"` 或 `workflow: "followup"` 显式选择，实际执行的版本可在任务快照中查看。
 

@@ -1,8 +1,8 @@
 # Atoms 可扩展架构设计
 
-当前开发以用户最新确认的 Agent 框架目标为准，下面保留原设计供对照。 [Agent 框架开发目标](./Agent%20框架开发目标.md)
+当前开发以用户最新确认的 Agent 框架目标为准，下面保留原设计供对照。 [Agent 框架开发目标](../product/agent-framework-goals.md)
 
-第一阶段用同一个工作台和 LangGraph 工作流，跑通原生 HTML/CSS/JS 和受限 React + Vite 两种技术栈。新增技能、模板、Agent 角色或工作流时，使用对应的注册入口。编辑器、任务 API、SSE 和版本事务通过统一契约接入。 [总技术方案](./Atoms%20Demo%20技术方案.md) · [首版开发计划](./Atoms%20Editor%20首版开发计划.md)
+第一阶段用同一个工作台和 LangGraph 工作流，跑通原生 HTML/CSS/JS 和受限 React + Vite 两种技术栈。新增技能、模板、Agent 角色或工作流时，使用对应的注册入口。编辑器、任务 API、SSE 和版本事务通过统一契约接入。 [总技术方案](./system-design.md) · [首版开发计划](../delivery/first-release-plan.md)
 
 ## 技术栈、模板和 Skills
 
