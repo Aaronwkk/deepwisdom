@@ -11,7 +11,7 @@ import { transaction } from "../db/client";
 import { routeSkills } from "../skills/router";
 import { runRequestSchema } from "../runs/contracts";
 import { AgentError } from "./model";
-import "./roles";
+import { designWorkflow, followupWorkflow } from "./roles";
 
 async function loadRecentChanges(
   client: PoolClient,
@@ -58,12 +58,12 @@ async function getRequiredSkills(
 
 export async function loadRunContext(
   runId: string,
-  workflowRef: VersionRef = { id: "web-app", version: 2 },
+  workflowRef?: VersionRef,
 ) {
   return transaction(async (client) => {
     await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     const run = await client.query(
-      `SELECT r.*, v.source_files, t.definition AS template
+      `SELECT r.*, v.source_files, v.parent_id, t.definition AS template
        FROM runs r JOIN projects p ON p.id = r.project_id
        JOIN versions v ON v.project_id = p.id AND v.id = r.base_version_id
        JOIN catalog_versions t ON t.kind = 'template' AND t.item_id = v.template_id AND t.version = v.template_version
@@ -78,7 +78,10 @@ export async function loadRunContext(
     const runner = runners.resolve(template.runner);
     if (runner.stackId !== template.stackId)
       throw new Error("Template runner stack mismatch");
-    const workflow = workflows.resolve(workflowRef);
+    const requiresDesign = request.kind === "generate" &&
+      (request.workflow === "design" ||
+        (request.workflow === undefined && !row.parent_id && !request.selection && !request.codeReference));
+    const workflow = workflows.resolve(workflowRef ?? (requiresDesign ? designWorkflow : followupWorkflow));
     const published = await client.query(
       `SELECT v.definition FROM catalog_items i JOIN catalog_versions v
        ON v.kind = i.kind AND v.item_id = i.id AND v.version = i.published_version

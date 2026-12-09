@@ -8,6 +8,7 @@ export const runRequestSchema = z.discriminatedUnion("kind", [
     requestId: z.uuid(),
     baseVersionId: z.uuid(),
     request: z.string().trim().min(1).max(12_000),
+    workflow: z.enum(["followup", "design"]).optional(),
     codeReference: codeReferenceSchema.optional(),
     selection: z
       .object({

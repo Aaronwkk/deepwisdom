@@ -120,6 +120,9 @@ async function smoke() {
     },
     maxRepairs: 0,
   });
+  const initial = await loadRunContext(runId);
+  assert.equal(initial.workflow.id, "web-app-design");
+  assert.deepEqual(initial.preparation.map(({ id }) => id), ["coordinator", "designer"]);
   const context = await loadRunContext(runId, workflowRef);
   assert.deepEqual(context.recentChanges, []);
   await executeGraph(context, AbortSignal.timeout(30_000));
@@ -167,7 +170,9 @@ async function smoke() {
     [followupId, projectId, versionId, followup.requestId, JSON.stringify(followup)],
   );
   try {
-    const followupContext = await loadRunContext(followupId, workflowRef);
+    const followupContext = await loadRunContext(followupId);
+    assert.equal(followupContext.workflow.id, "web-app");
+    assert.deepEqual(followupContext.preparation.map(({ id }) => id), ["coordinator"]);
     assert.deepEqual(followupContext.recentChanges, [{
       versionId,
       request: "扩展角色验收",

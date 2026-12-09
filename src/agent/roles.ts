@@ -2,6 +2,7 @@ import { roles, workflows } from "../core/extensions";
 import { reviewCandidate } from "./model";
 import { runCodingAgent } from "./harness";
 import { coordinate } from "./coordinator";
+import { designPage } from "./designer";
 
 const engineeringTools = [
   "list_files", "read_file", "write_file", "replace_in_file", "delete_file", "update_plan",
@@ -35,7 +36,14 @@ roles.register({
   capability: "review",
   invoke: reviewCandidate,
 });
-workflows.register({
+roles.register({
+  id: "designer",
+  version: 1,
+  capability: "context",
+  invoke: designPage,
+});
+
+export const followupWorkflow = {
   id: "web-app",
   version: 2,
   roles: {
@@ -44,4 +52,12 @@ workflows.register({
     review: { id: "reviewer", version: 1 },
   },
   maxRepairs: 1,
-});
+};
+export const designWorkflow = {
+  ...followupWorkflow,
+  id: "web-app-design",
+  version: 1,
+  preparation: [{ id: "coordinator", version: 1 }, { id: "designer", version: 1 }],
+};
+workflows.register(followupWorkflow);
+workflows.register(designWorkflow);
