@@ -46,6 +46,7 @@ async function worker() {
         );
         continue;
       }
+      const deadline = AbortSignal.timeout(600_000);
       try {
         const context = await loadRunContext(id);
         await recordEvent(id, "stage_completed", {
@@ -54,14 +55,25 @@ async function worker() {
         });
         await executeGraph(
           context,
-          AbortSignal.any([shutdown.signal, AbortSignal.timeout(300_000)]),
+          AbortSignal.any([shutdown.signal, deadline]),
         );
         console.log(`Completed ${id}`);
       } catch (error) {
+        const failure = deadline.aborted
+          ? new AgentError(
+              "RUN_TIMEOUT",
+              "任务达到 10 分钟执行上限。已保存的版本仍可打开，请缩小本轮需求后重试。",
+            )
+          : shutdown.signal.aborted
+            ? new AgentError(
+                "WORKER_RESTARTED",
+                "任务执行被中断，请重新提交。",
+              )
+            : error;
         const code =
-          error instanceof AgentError ? error.code : "EXECUTION_FAILED";
+          failure instanceof AgentError ? failure.code : "EXECUTION_FAILED";
         const message =
-          error instanceof Error ? error.message : "任务执行失败。";
+          failure instanceof Error ? failure.message : "任务执行失败。";
         await failRun(id, code, message);
         console.error(`Failed ${id}: ${code}`);
       }
