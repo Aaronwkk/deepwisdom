@@ -446,7 +446,9 @@ export function Studio({ projectId }: { projectId?: string }) {
                         <div className="run-delivery">
                           <strong>已生成新版本</strong>
                           {run.summary && (
-                            <p className="delivery-summary">{run.summary}</p>
+                            <p className="delivery-summary">
+                              {run.summary.replaceAll("\\n", "\n")}
+                            </p>
                           )}
                           {run.resultVersionId &&
                             run.resultVersionId === project?.headVersionId && (
