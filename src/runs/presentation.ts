@@ -12,7 +12,15 @@ const stageLabels: Record<string, readonly [string, string]> = {
 export function summarizeRunProgress(events: RunEvent[]) {
   const steps: { seq: number; label: string }[] = [];
   let current = "正在准备项目";
+  let toolLabel = "";
   for (const { seq, type, payload } of events) {
+    if (type === "tool_started" && payload.toolName === "inspect_preview") {
+      toolLabel = "正在检查浏览器预览";
+    }
+    if (type === "tool_started" && payload.toolName === "build_project") {
+      toolLabel = "正在构建项目";
+    }
+    if (type === "tool_completed" || type === "tool_failed") toolLabel = "";
     if (type === "repair_requested") {
       current = "发现问题，正在修复";
       steps.push({ seq, label: "发现问题，安排修复" });
@@ -24,11 +32,14 @@ export function summarizeRunProgress(events: RunEvent[]) {
     }
     const stage = payload.stage;
     if (!stage || !Object.hasOwn(stageLabels, stage)) continue;
-    if (type === "stage_started") current = stageLabels[stage][0];
+    if (type === "stage_started") {
+      current = stageLabels[stage][0];
+      toolLabel = "";
+    }
     if (type !== "stage_completed" || stage === "commit") continue;
     steps.push({ seq, label: stageLabels[stage][1] });
   }
-  return { current, steps };
+  return { current: toolLabel || current, steps };
 }
 
 export function describeRunFailure(

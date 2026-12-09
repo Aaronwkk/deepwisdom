@@ -76,7 +76,7 @@ export class PreviewSession {
     }
   }
 
-  async inspect(actions: BrowserAction[] = []) {
+  async inspect(actions: BrowserAction[] = [], timeout = 10_000) {
     this.signal.throwIfAborted();
     const initialDiagnostics = this.diagnostics.length;
     const diagnostics = [...this.diagnostics];
@@ -86,30 +86,34 @@ export class PreviewSession {
         this.signal.throwIfAborted();
         if (action.kind === "fill") {
           const target = action.selector ? this.frame.locator(action.selector) : this.frame.getByLabel(action.label, { exact: true });
-          await target.fill(action.value);
+          await target.fill(action.value, { timeout });
         }
         if (action.kind === "click") {
           const target = action.selector ? this.frame.locator(action.selector) : this.frame.getByRole(action.role, { name: action.name, exact: true });
-          await target.click();
+          await target.click({ timeout });
         }
         if (action.kind === "select") {
           const target = action.selector ? this.frame.locator(action.selector) : this.frame.getByLabel(action.label, { exact: true });
-          await target.selectOption(action.value);
+          await target.selectOption(action.value, { timeout });
         }
-        if (action.kind === "expect_text") await this.frame.getByText(action.text, { exact: false }).first().waitFor();
+        if (action.kind === "expect_text") {
+          await this.frame.getByText(action.text).filter({ visible: true }).first().waitFor({ timeout });
+        }
         if (action.kind === "expect_hidden") {
-          await this.frame.getByText(action.text, { exact: true }).waitFor({ state: "hidden" });
+          await this.frame.getByText(action.text, { exact: true }).filter({ visible: true }).first()
+            .waitFor({ state: "hidden", timeout });
         }
         if (action.kind === "expect_text_order") {
           const first = this.frame.getByText(action.first, { exact: true });
           const second = this.frame.getByText(action.second, { exact: true });
-          await first.waitFor();
-          const secondElement = await second.elementHandle();
+          await first.waitFor({ timeout });
+          const secondElement = await second.elementHandle({ timeout });
           try {
             const follows = await first.evaluate(
               (firstElement, otherElement) =>
                 Boolean(firstElement.compareDocumentPosition(otherElement) & Node.DOCUMENT_POSITION_FOLLOWING),
               secondElement,
+              { timeout },
             );
             if (!follows) throw new Error(`预期「${action.first}」显示在「${action.second}」之前。`);
           } finally {
@@ -119,9 +123,13 @@ export class PreviewSession {
         checkedActions++;
       }
     } catch (error) {
+      this.signal.throwIfAborted();
+      const detail = error instanceof Error
+        ? error.message.replace(/\u001b\[[0-9;]*m/g, "").slice(0, 1500)
+        : "交互检查失败。";
       diagnostics.push({
         stage: "preview",
-        message: error instanceof Error ? error.message.replace(/\u001b\[[0-9;]*m/g, "").slice(0, 1500) : "交互检查失败。",
+        message: "第 " + (checkedActions + 1) + " 步（" + actions[checkedActions].kind + "）失败：" + detail,
       });
     }
     const elements = await this.frame.locator("button,a,input,select,textarea,[role=button],[role=tab]").evaluateAll((nodes) => {
@@ -163,6 +171,11 @@ export class PreviewSession {
     };
   }
 
+  getDiagnostics(): Diagnostic[] {
+    this.signal.throwIfAborted();
+    return [...this.diagnostics];
+  }
+
   async close() {
     this.signal.removeEventListener("abort", this.abort);
     this.closing ??= this.browser.close().catch(() => {});
@@ -182,5 +195,7 @@ export async function inspectArtifact(
 }
 
 export async function verifyArtifact(id: string, signal: AbortSignal): Promise<Diagnostic[]> {
-  return (await inspectArtifact(id, signal)).diagnostics;
+  const session = await PreviewSession.open(id, signal);
+  try { return session.getDiagnostics(); }
+  finally { await session.close(); }
 }

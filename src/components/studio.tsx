@@ -42,6 +42,7 @@ export function Studio({ projectId }: { projectId?: string }) {
     runId: string;
     events: RunEvent[];
   }>();
+  const [reconnectingRunId, setReconnectingRunId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [chatWidth, setChatWidth] = useState(380);
   const [chatVisible, setChatVisible] = useState(true);
@@ -68,12 +69,10 @@ export function Studio({ projectId }: { projectId?: string }) {
   const viewingHistory = !!historicalVersion;
 
   const loadRuns = useCallback(async () => {
-    if (!projectId) return;
-    setRuns(
-      await fetch(`/api/projects/${projectId}/runs`).then(
-        readResponse<RunView[]>,
-      ),
-    );
+    if (!projectId) return [];
+    const recent = await fetch(`/api/projects/${projectId}/runs`).then(readResponse<RunView[]>);
+    setRuns(recent);
+    return recent;
   }, [projectId]);
 
   const loadProject = useCallback(async () => {
@@ -209,15 +208,24 @@ export function Studio({ projectId }: { projectId?: string }) {
     if (!activeRun) return;
     const runId = activeRun.id;
     const source = new EventSource(`/api/runs/${runId}/events`);
+    source.onopen = () => setReconnectingRunId(null);
+    source.onerror = () => {
+      setReconnectingRunId(runId);
+      void loadRuns().then((recent) => {
+        if (recent.some((run) => run.id === runId && run.status === "succeeded")) {
+          return loadProject();
+        }
+      }).catch(() => {});
+    };
     function onEvent(raw: Event) {
       const event = raw as MessageEvent<string>;
       const seq = Number(event.lastEventId);
-      const payload = JSON.parse(event.data) as RunEvent["payload"];
+      const { stage, toolName, message } = JSON.parse(event.data) as RunEvent["payload"];
       setLiveTrace((previous) => {
         const events = previous?.runId === runId ? previous.events : [];
         return events.some((item) => item.seq === seq)
           ? previous
-          : { runId, events: [...events, { seq, type: event.type, payload }] };
+          : { runId, events: [...events, { seq, type: event.type, payload: { stage, toolName, message } }] };
       });
       if (event.type === "version_committed" || event.type === "failed") {
         source.close();
@@ -229,6 +237,9 @@ export function Studio({ projectId }: { projectId?: string }) {
     for (const type of [
       "stage_started",
       "stage_completed",
+      "tool_started",
+      "tool_completed",
+      "tool_failed",
       "repair_requested",
       "version_committed",
       "failed",
@@ -362,6 +373,7 @@ export function Studio({ projectId }: { projectId?: string }) {
 
   async function create(event: React.FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -373,7 +385,6 @@ export function Studio({ projectId }: { projectId?: string }) {
       router.push(`/projects/${createdId}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "创建失败，请重试。");
-    } finally {
       setBusy(false);
     }
   }
@@ -455,7 +466,9 @@ export function Studio({ projectId }: { projectId?: string }) {
                 required
               />
               <div className="create-footer">
-                <span className="build-mode">Build · Agent 协作开发</span>
+                <span className="build-mode" role="status">
+                  {busy ? "正在初始化工作区并验证模板" : "Build · Agent 协作开发"}
+                </span>
                 <button className="primary" disabled={busy || !name.trim()}>
                   {busy ? "正在开始…" : "开始构建"} <span>↗</span>
                 </button>
@@ -500,9 +513,11 @@ export function Studio({ projectId }: { projectId?: string }) {
                       <p className="run-request">{run.request}</p>
                       {run.id === activeRun?.id && (
                         <p className="run-status" role="status">
-                          {run.status === "queued" && !liveEvents.length
-                            ? "正在等待执行"
-                            : summarizeRunProgress(liveEvents).current}
+                          {reconnectingRunId === run.id
+                            ? "正在重新连接任务进度"
+                            : run.status === "queued" && !liveEvents.length
+                              ? "正在等待执行"
+                              : summarizeRunProgress(liveEvents).current}
                         </p>
                       )}
                       {run.status === "failed" && (

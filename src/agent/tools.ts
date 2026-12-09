@@ -186,27 +186,35 @@ registerTool({
 registerTool({
   name: "inspect_preview",
   description:
-    "Observe and interact with the current build in a real browser. The session and page state persist between calls until a new build or explicit viewport change. Returns visible text, unique element selectors and runtime errors. Use selectors for duplicate names and the link role for anchors. Include navigation steps when opening a fresh build.",
+    "Observe and interact with the current build in a real browser. Call with no actions for a snapshot, or batch a short sequence of related actions. The page state persists, including actions completed before a failure. Use reset for a fresh page, or use the returned text and selectors to correct the failed action. Use selectors for duplicate names and the link role for anchors.",
   schema: z.object({
     actions: z.array(browserActionSchema).max(12).default([]),
     viewport: previewViewportSchema.optional(),
+    reset: z.boolean().default(false),
   }),
-  async execute({ actions, viewport }, context) {
+  async execute({ actions, viewport, reset }, context) {
     if (!context.artifactId || context.builtRevision !== context.revision)
       throw new Error("Build the latest project revision first");
     const targetViewport = viewport ?? context.preview?.viewport ?? { width: 1280, height: 900 };
-    if (!context.preview || context.preview.artifactId !== context.artifactId || context.preview.viewport.width !== targetViewport.width || context.preview.viewport.height !== targetViewport.height) {
+    if (reset || !context.preview || context.preview.artifactId !== context.artifactId ||
+      context.preview.viewport.width !== targetViewport.width ||
+      context.preview.viewport.height !== targetViewport.height) {
       await context.preview?.close();
+      context.preview = undefined;
+      context.verifiedRevision = -1;
+      context.verification = undefined;
       context.preview = await PreviewSession.open(context.artifactId, context.input.signal, targetViewport);
     }
-    const observation = await context.preview.inspect(actions);
-    context.verifiedRevision = observation.diagnostics.length
-      ? -1
-      : context.revision;
-    context.verification = observation.diagnostics.length ? undefined : {
-      checkedActions: observation.checkedActions,
-      viewport: observation.viewport,
-    };
+    context.verifiedRevision = -1;
+    context.verification = undefined;
+    const observation = await context.preview.inspect(actions, 2_000);
+    if (!observation.diagnostics.length) {
+      context.verifiedRevision = context.revision;
+      context.verification = {
+        checkedActions: observation.checkedActions,
+        viewport: observation.viewport,
+      };
+    }
     return { passed: observation.diagnostics.length === 0, ...observation };
   },
 });

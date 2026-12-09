@@ -40,11 +40,8 @@ export async function GET(
               );
               seq = event.seq;
             }
-            if (
-              (status === "succeeded" || status === "failed") &&
-              events.length < 100
-            )
-              break;
+            if (events.length === 100) continue;
+            if (status === "succeeded" || status === "failed") break;
             streamController.enqueue(encoder.encode(": heartbeat\n\n"));
             await setTimeout(1000, undefined, { signal: controller.signal });
           }
