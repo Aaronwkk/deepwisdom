@@ -60,9 +60,23 @@ export class PreviewSession {
     const session = new PreviewSession(browser, page, id, viewport, signal);
     try {
       await page.setContent(
-        `<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style><iframe title="verify" sandbox="allow-scripts allow-forms" src="${previewUrl(id)}"></iframe>`,
+        `<!doctype html><html><head><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style></head><body><iframe title="verify" width="${viewport.width}" height="${viewport.height}" sandbox="allow-scripts allow-forms" src="about:blank"></iframe></body></html>`,
         { waitUntil: "load", timeout: 15000 },
       );
+      const iframe = page.locator('iframe[title="verify"]');
+      await iframe.waitFor({ state: "visible" });
+      const initialFrame = page.frames().find((frame) => frame.parentFrame() === page.mainFrame());
+      if (!initialFrame) throw new Error("预览容器未初始化。");
+      await initialFrame.waitForFunction(
+        (size) => window.innerWidth === size.width && window.innerHeight === size.height,
+        viewport,
+        { timeout: 5000 },
+      );
+      const url = previewUrl(id);
+      const navigation = page.waitForEvent("framenavigated", { predicate: (frame) => frame.url() === url, timeout: 15000 });
+      await iframe.evaluate((element, target) => { (element as HTMLIFrameElement).src = target; }, url);
+      const applicationFrame = await navigation;
+      await applicationFrame.waitForLoadState("load", { timeout: 15000 });
       await session.frame.locator("html").evaluate((html) => {
         html.style.setProperty("scroll-behavior", "auto", "important");
         html.ownerDocument.body.style.setProperty("scroll-behavior", "auto", "important");
@@ -109,29 +123,34 @@ export class PreviewSession {
       });
     }
     const elements = await this.frame.locator("button,a,input,select,textarea,[role=button],[role=tab]").evaluateAll((nodes) => {
-      function selector(element: Element) {
-        const parts: string[] = [];
-        let current: Element | null = element;
-        while (current && current.tagName !== "HTML") {
-          if (current.id) { parts.unshift("#" + CSS.escape(current.id)); break; }
-          const editId = current.getAttribute("data-edit-id");
-          if (editId && document.querySelectorAll("[data-edit-id=" + JSON.stringify(editId) + "]").length === 1) {
-            parts.unshift("[data-edit-id=" + JSON.stringify(editId) + "]");
-            break;
-          }
-          const parent: Element | null = current.parentElement;
-          const index = parent ? Array.from(parent.children).indexOf(current) + 1 : 1;
-          parts.unshift(current.tagName.toLowerCase() + ":nth-child(" + index + ")");
-          current = parent;
-        }
-        return parts.join(" > ");
-      }
       return nodes.filter((node) => node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden")
-        .slice(0, 80).map((node) => ({
-          role: node.getAttribute("role") ?? ({ A: "link", BUTTON: "button", INPUT: "input", SELECT: "select", TEXTAREA: "textbox" } as Record<string, string>)[node.tagName],
-          name: (node.getAttribute("aria-label") || node.textContent || node.getAttribute("placeholder") || "").replace(/\s+/g, " ").trim().slice(0, 150),
-          selector: selector(node),
-        }));
+        .slice(0, 80).map((node) => {
+          const parts: string[] = [];
+          let current: Element | null = node;
+          while (current && current.tagName !== "HTML") {
+            if (current.id && document.querySelectorAll("#" + CSS.escape(current.id)).length === 1) {
+              parts.unshift("#" + CSS.escape(current.id));
+              break;
+            }
+            const editId = current.getAttribute("data-edit-id");
+            if (editId && document.querySelectorAll("[data-edit-id=" + JSON.stringify(editId) + "]").length === 1) {
+              parts.unshift("[data-edit-id=" + JSON.stringify(editId) + "]");
+              break;
+            }
+            const parent: Element | null = current.parentElement;
+            const index = parent ? Array.from(parent.children).indexOf(current) + 1 : 1;
+            parts.unshift(current.tagName.toLowerCase() + ":nth-child(" + index + ")");
+            current = parent;
+          }
+          const control = node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement ? node : null;
+          const label = control ? Array.from(control.labels ?? []).map((element) => element.textContent ?? "").join(" ") : "";
+          return {
+            role: node.getAttribute("role") ?? ({ A: "link", BUTTON: "button", INPUT: "input", SELECT: "select", TEXTAREA: "textbox" } as Record<string, string>)[node.tagName],
+            name: (node.getAttribute("aria-label") || label || node.textContent || node.getAttribute("placeholder") || "").replace(/\s+/g, " ").trim().slice(0, 150),
+            selector: parts.join(" > "),
+            ...(node instanceof HTMLSelectElement ? { options: Array.from(node.options).map((option) => ({ label: option.label, value: option.value })) } : {}),
+          };
+        });
     });
     return {
       diagnostics: [...diagnostics, ...this.diagnostics.slice(initialDiagnostics)],
