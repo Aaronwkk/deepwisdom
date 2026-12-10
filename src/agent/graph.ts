@@ -20,6 +20,13 @@ const State = Annotation.Root({
   roleContext: Annotation<Record<string, unknown>>(),
 });
 
+const designTimeoutMs = 45_000;
+const reviewTimeoutMs = 60_000;
+
+function isTimeout(error: unknown) {
+  return error instanceof Error && error.name === "TimeoutError";
+}
+
 export async function executeGraph(
   context: RunContext,
   signal: AbortSignal,
@@ -52,14 +59,17 @@ export async function executeGraph(
       result = await action(() => { modelCalls++; });
       if (name !== "commit") signal.throwIfAborted();
     } catch (error) {
+      const failure = !signal.aborted && isTimeout(error)
+        ? new AgentError("STAGE_TIMEOUT", `「${stageLabel(name)}」响应超时。`)
+        : error;
       await recordEvent(context.projectId, context.runId, "stage_failed", {
         stage: name,
         roleId,
         durationMs: Math.round(performance.now() - start),
         modelCalls,
-        message: `${stageLabel(name)}失败`,
+        message: failure instanceof AgentError ? failure.message : `${stageLabel(name)}失败`,
       });
-      throw error;
+      throw failure;
     }
     if (name !== "commit") {
       await recordEvent(context.projectId, context.runId, "stage_completed", {
@@ -78,17 +88,19 @@ export async function executeGraph(
       const roleContext = { ...state.roleContext };
       for (const ref of context.preparation) {
         const role = roles.resolve(ref);
+        const optionalDesign = Boolean(plan && role.id === "designer" && role.capability === "context");
+        const roleSignal = optionalDesign ? AbortSignal.any([signal, AbortSignal.timeout(designTimeoutMs)]) : signal;
         const result = await stage(role.capability === "plan" ? "plan" : "handoff", async (onModelCall) =>
           roleOutputSchema.parse(await role.invoke({
             request, template: context.template, files: context.files,
             model: role.model ?? context.model,
             onModelCall,
-              skills: context.skills[role.id] ?? [], diagnostics: [], signal,
+            skills: context.skills[role.id] ?? [], diagnostics: [], signal: roleSignal,
             plan, context: roleContext, recentChanges: context.recentChanges, codeReference,
             availableTools: roles.resolve(context.workflow.roles.generate).tools,
           })), role.id).catch(async (error: unknown) => {
-            if (!plan || role.id !== "designer" || role.capability !== "context" ||
-              !(error instanceof AgentError) || error.code !== "DESIGN_INVALID") throw error;
+            if (!optionalDesign || !(error instanceof AgentError) ||
+              !["DESIGN_INVALID", "STAGE_TIMEOUT"].includes(error.code)) throw error;
             signal.throwIfAborted();
             await recordEvent(context.projectId, context.runId, "design_skipped", {
               stage: "handoff",
@@ -183,7 +195,7 @@ export async function executeGraph(
               onModelCall,
               skills: context.skills[role.id],
               diagnostics: [],
-              signal,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(reviewTimeoutMs)]),
               plan: state.plan,
               changes: describeChanges(context.files, state.files),
               verification: state.verification,
@@ -200,7 +212,15 @@ export async function executeGraph(
           return { diagnostics: result.approved ? [] : result.diagnostics };
         },
         context.workflow.roles.review.id,
-      ),
+      ).catch(async (error: unknown) => {
+        if (!(error instanceof AgentError) || error.code !== "STAGE_TIMEOUT") throw error;
+        signal.throwIfAborted();
+        await recordEvent(context.projectId, context.runId, "review_timed_out", {
+          stage: "review",
+          message: "模型审查超时。将以构建和浏览器验收结果决定是否保存本次改动。",
+        });
+        return { diagnostics: [] };
+      }),
     )
     .addNode("build", (state) =>
       stage("build", async () => {

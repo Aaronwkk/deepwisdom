@@ -51,6 +51,9 @@ export function summarizeRunProgress(events: RunEvent[]) {
       case "design_skipped":
         label = "页面布局将按本次功能计划继续制作";
         break;
+      case "review_timed_out":
+        label = payload.message;
+        break;
       case "version_committed":
         label = "新版本已保存，可以查看预览";
         break;
@@ -80,6 +83,9 @@ export function describeRunFailure(run: RunFailure) {
     return "任务超时。当前预览可继续使用，可以重新提交需求。";
   }
   switch (run.errorCode) {
+    case "RUN_DEADLINE_EXCEEDED":
+    case "STAGE_TIMEOUT":
+      return `${run.errorMessage ?? "任务执行超时。"} 当前预览可继续使用，可以重新提交需求。`;
     case "INTERRUPTED":
       return "任务执行中断，可以重新提交需求。";
     case "BASE_CONFLICT":

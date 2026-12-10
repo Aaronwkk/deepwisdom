@@ -3,6 +3,8 @@ import { getStoredProject } from "../projects/repository";
 import { failRun, getRun, mutateRun } from "./repository";
 
 const executions = new Map<string, { id: string; promise: Promise<void> }>();
+const modelRunTimeoutMs = 12 * 60_000;
+const localRunTimeoutMs = 4 * 60_000;
 
 export function resumeRun(projectId: string): Promise<void> {
   const pending = getStoredProject(projectId).runs.find(({ status }) => status === "running" || status === "queued");
@@ -21,7 +23,8 @@ export function resumeRun(projectId: string): Promise<void> {
         const model = configuredModel();
         await mutateRun(projectId, run.id, (run) => { run.status = "running"; });
         const { executeRun } = await import("../agent/execute-run");
-        await executeRun(projectId, run.id, AbortSignal.timeout(240_000), model);
+        const timeoutMs = run.kind === "generate" && model ? modelRunTimeoutMs : localRunTimeoutMs;
+        await executeRun(projectId, run.id, AbortSignal.timeout(timeoutMs), model);
       } catch (error) {
         await failRun(projectId, run.id, "EXECUTION_FAILED", error instanceof Error ? error.message : "任务执行失败。");
         throw error;

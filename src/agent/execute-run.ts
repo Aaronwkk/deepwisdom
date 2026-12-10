@@ -1,4 +1,4 @@
-import { commitRun, failRun, recordEvent } from "../runs/repository";
+import { commitRun, failRun, getRun, recordEvent } from "../runs/repository";
 import { loadRunContext } from "./context";
 import { AgentError } from "./model";
 import { demoCandidate } from "./demo";
@@ -36,8 +36,18 @@ export async function executeRun(projectId: string, id: string, signal: AbortSig
       if (build.artifactId) await discardArtifact(build.artifactId);
     }
   } catch (error) {
-    const code = signal.aborted || (error instanceof Error && error.name === "TimeoutError")
-      ? "RUN_TIMEOUT" : error instanceof AgentError ? error.code : "EXECUTION_FAILED";
-    await failRun(projectId, id, code, error instanceof Error ? error.message : "任务执行失败。");
+    if (signal.aborted) {
+      const stage = getRun(projectId, id).events.findLast((event) => event.type === "stage_started");
+      const detail = stage?.payload.message;
+      await failRun(projectId, id, "RUN_DEADLINE_EXCEEDED", detail
+        ? `任务总时限已到，停止于「${detail}」。`
+        : "任务总时限已到，可以重新提交需求。");
+      return;
+    }
+    const code = error instanceof AgentError ? error.code
+      : error instanceof Error && error.name === "TimeoutError" ? "STAGE_TIMEOUT" : "EXECUTION_FAILED";
+    const message = code === "STAGE_TIMEOUT" && !(error instanceof AgentError)
+      ? "预览验证响应超时。" : error instanceof Error ? error.message : "任务执行失败。";
+    await failRun(projectId, id, code, message);
   }
 }

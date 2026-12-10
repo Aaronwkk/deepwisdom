@@ -93,6 +93,94 @@ async function exercise(context: BrowserContext) {
   assert.deepEqual(pageErrors, []);
 }
 
+async function exerciseReviewTimeout(context: BrowserContext, acceptancePasses: boolean) {
+  const heading = "冒烟测试报告";
+  const check = "确认报告标题";
+  await context.addInitScript(() => {
+    const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = (ms) => originalTimeout(ms === 60_000 ? 250 : ms);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15_000);
+  let reviewCalls = 0;
+  await page.route("https://api.deepseek.com/chat/completions", async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          "access-control-allow-origin": site.origin,
+          "access-control-allow-methods": "POST",
+          "access-control-allow-headers": "authorization,content-type",
+        },
+      });
+      return;
+    }
+    const request = route.request().postDataJSON();
+    if (request.response_format) {
+      reviewCalls++;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.fulfill({ status: 408 }).catch(() => {});
+      return;
+    }
+    type Call = [name: string, args: object];
+    const available = request.tools.map((tool: { function: { name: string } }) => tool.function.name);
+    let calls: Call[];
+    if (available.includes("submit_plan")) {
+      calls = [["submit_plan", {
+        title: heading, deliverables: [heading], steps: ["显示报告"],
+        checks: [{ description: check, actions: [{ kind: "expect_text", text: acceptancePasses ? heading : "缺失的验收内容" }] }],
+      }]];
+    } else if (available.includes("submit_design")) {
+      calls = [["submit_design", { summary: heading, sections: ["报告"], mobileConstraints: ["单列排版"] }]];
+    } else {
+      calls = [
+        ["write_file", {
+          path: "src/App.tsx",
+          content: 'export default function App() { return <main><h1>' + heading + '</h1></main>; }',
+        }],
+        ["build_project", {}],
+        ["inspect_preview", { actions: [{ kind: "expect_text", text: heading }] }],
+        ["finish_task", { summary: "已生成报告。" }],
+      ];
+    }
+    await route.fulfill({
+      headers: { "access-control-allow-origin": site.origin },
+      json: { choices: [{ message: { tool_calls: calls.map(([name, args], index) => ({
+        id: "call_" + index, type: "function", function: { name, arguments: JSON.stringify(args) },
+      })) } }] },
+    });
+  });
+
+  await page.goto(new URL("platform/model/", site).href);
+  await page.getByLabel("API 令牌").fill("smoke-test-token");
+  await page.getByRole("button", { name: "保存设置" }).click();
+  await page.getByRole("status").filter({ hasText: "模型设置已保存" }).waitFor();
+  await page.goto(site.href);
+  await page.getByLabel("你想构建什么？").fill("生成冒烟测试报告");
+  await page.getByRole("button", { name: /开始构建/ }).click();
+  await page.waitForURL((url) => url.pathname === projectsPage.pathname && url.searchParams.has("id"));
+  const preview = page.frameLocator('iframe[title="应用预览"]');
+  const result = acceptancePasses
+    ? page.getByText("已生成新版本", { exact: true })
+    : page.locator(".run-error").filter({ hasText: "确认报告标题：第 1 步" });
+  await result.waitFor().catch(async (error: unknown) => {
+    console.error(await page.locator("main").innerText(), { reviewCalls });
+    throw error;
+  });
+  assert.equal(reviewCalls, acceptancePasses ? 1 : 2);
+  const details = page.locator(".execution-trace");
+  if (await details.getAttribute("open") === null) await details.locator("summary").click();
+  await details.getByText(/模型审查超时/).first().waitFor();
+  if (acceptancePasses) {
+    await details.getByText("已通过 · " + check).waitFor();
+    await page.reload();
+    await preview.getByRole("heading", { name: heading }).waitFor();
+  } else {
+    await preview.getByRole("heading", { name: "新的应用" }).waitFor();
+    assert.equal(await page.getByText("已生成新版本", { exact: true }).count(), 0);
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
@@ -100,6 +188,12 @@ async function main() {
   try {
     await exercise(await browser.newContext());
     console.log("Static export verified: local generation, preview interactions, drafts, history, reload and deletion.");
+    for (const acceptancePasses of [true, false]) {
+      const context = await browser.newContext();
+      try { await exerciseReviewTimeout(context, acceptancePasses); }
+      finally { await context.close(); }
+    }
+    console.log("Review timeout verified: a candidate is saved only after browser acceptance passes.");
   } finally {
     await browser.close();
   }
