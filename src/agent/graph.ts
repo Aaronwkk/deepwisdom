@@ -21,7 +21,11 @@ const State = Annotation.Root({
 });
 
 const designTimeoutMs = 45_000;
-const reviewTimeoutMs = 60_000;
+const reviewTimeoutMs = 25_000;
+const unavailableReviewCodes = new Set([
+  "STAGE_TIMEOUT", "MODEL_REQUEST_FAILED", "MODEL_INVALID_OUTPUT",
+  "MODEL_AUTH_FAILED", "MODEL_NOT_CONFIGURED",
+]);
 
 function isTimeout(error: unknown) {
   return error instanceof Error && error.name === "TimeoutError";
@@ -209,17 +213,25 @@ export async function executeGraph(
               "INVALID_ROLE_OUTPUT",
               "审查角色未返回审查结论。",
             );
-          return { diagnostics: result.approved ? [] : result.diagnostics };
+          for (const diagnostic of result.diagnostics) {
+            await recordEvent(context.projectId, context.runId, "review_note", {
+              stage: "review",
+              message: diagnostic.message,
+            });
+          }
+          return {};
         },
         context.workflow.roles.review.id,
       ).catch(async (error: unknown) => {
-        if (!(error instanceof AgentError) || error.code !== "STAGE_TIMEOUT") throw error;
+        if (!(error instanceof AgentError) || !unavailableReviewCodes.has(error.code)) throw error;
         signal.throwIfAborted();
-        await recordEvent(context.projectId, context.runId, "review_timed_out", {
+        await recordEvent(context.projectId, context.runId, "review_unavailable", {
           stage: "review",
-          message: "模型审查超时。将以构建和浏览器验收结果决定是否保存本次改动。",
+          message: error.code === "STAGE_TIMEOUT"
+            ? "模型审查超时。已通过构建和浏览器验收，继续保存。"
+            : "模型审查暂不可用。已通过构建和浏览器验收，继续保存。",
         });
-        return { diagnostics: [] };
+        return {};
       }),
     )
     .addNode("build", (state) =>
@@ -286,16 +298,15 @@ export async function executeGraph(
           : "generate",
     )
     .addEdge("coordinate", "generate")
-    .addEdge("generate", "review")
-    .addConditionalEdges("review", (state) =>
-      state.diagnostics.length ? retryTarget(state.repairs) : "build",
-    )
+    .addEdge("generate", "build")
     .addConditionalEdges("build", (state) =>
       state.diagnostics.length ? retryTarget(state.repairs) : "verify",
     )
-    .addConditionalEdges("verify", (state) =>
-      state.diagnostics.length ? retryTarget(state.repairs) : "commit",
-    )
+    .addConditionalEdges("verify", (state) => {
+      if (state.diagnostics.length) return retryTarget(state.repairs);
+      return context.request.kind === "generate" ? "review" : "commit";
+    })
+    .addEdge("review", "commit")
     .addEdge("repair", "generate")
     .addEdge("commit", END)
     .addEdge("fail", END)

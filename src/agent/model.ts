@@ -12,7 +12,7 @@ const reviewSchema = z
           line: z.number().int().positive().optional(),
         }),
       )
-      .max(30),
+      .max(2),
   })
   .refine((value) => value.approved || value.diagnostics.length > 0);
 
@@ -32,6 +32,7 @@ export async function reviewCandidate(input: RoleInput): Promise<RoleOutput> {
   if (!MODEL_API_KEY || !MODEL_NAME || !MODEL_BASE_URL) {
     throw new AgentError("MODEL_NOT_CONFIGURED", "请配置模型服务。");
   }
+  const changedPaths = input.changes && new Set(input.changes.map(({ path }) => path));
   input.onModelCall?.();
   const response = await fetch(
     `${MODEL_BASE_URL.replace(/\/$/, "")}/chat/completions`,
@@ -43,15 +44,14 @@ export async function reviewCandidate(input: RoleInput): Promise<RoleOutput> {
       },
       body: JSON.stringify({
         model: MODEL_NAME,
+        max_tokens: 768,
         response_format: { type: "json_object" },
         messages: [
           {
             role: "system",
-            content: `Independently review the candidate against the user's requirements and agreed plan.
-Return a JSON object {"approved":true,"diagnostics":[]} when the requirements are satisfied, or {"approved":false,"diagnostics":[{"message":"specific issue","path":"optional file"}]}.
-Review actual source and report concrete issues. Do not invent additional product requirements or claim to have executed code. Identical text on different elements is allowed.
-Use recentChanges as background for interpreting references in the current request.
-Review the reported file changes and tool evidence against the plan's checks. Independently assess the source. The browser will replay the checks on the final artifact.
+            content: `Give a brief advisory review of the changed source. Focus on concrete issues that would break a core user flow or miss an explicit requirement. Ignore cosmetic preferences, style, refactors, and speculative improvements. The project already passed its build and browser checks.
+Return {"approved":true,"diagnostics":[]} if no issue meets that bar. Otherwise return {"approved":false,"diagnostics":[{"message":"short actionable issue in the user's language","path":"optional file"}]} with at most two findings based on the supplied source.
+Use the skills below as domain context within this review scope.
 Skills:
 ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
           },
@@ -64,16 +64,19 @@ ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
               codeReference: input.codeReference,
               changes: input.changes,
               verification: input.verification,
-              context: input.context,
-              files: input.files,
-              diagnostics: input.diagnostics,
+              files: changedPaths ? input.files.filter(({ path }) => changedPaths.has(path)) : input.files,
             }),
           },
         ],
       }),
       signal: AbortSignal.any([input.signal, AbortSignal.timeout(90_000)]),
     },
-  );
+  ).catch((error: unknown) => {
+    if (error instanceof TypeError && !input.signal.aborted) {
+      throw new AgentError("MODEL_REQUEST_FAILED", "无法连接审查模型。");
+    }
+    throw error;
+  });
   if (response.status === 401)
     throw new AgentError("MODEL_AUTH_FAILED", "DeepSeek 拒绝了当前 API 令牌。");
   if (!response.ok)
@@ -87,10 +90,19 @@ ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
         .array(z.object({ message: z.object({ content: z.string() }) }))
         .min(1),
     })
-    .parse(await response.json());
+    .safeParse(await response.json().catch((error: unknown) => {
+      input.signal.throwIfAborted();
+      if (error instanceof SyntaxError) return null;
+      if (error instanceof TypeError) {
+        throw new AgentError("MODEL_REQUEST_FAILED", "未能读取审查模型的完整响应。");
+      }
+      throw error;
+    }));
+  if (!body.success)
+    throw new AgentError("MODEL_INVALID_OUTPUT", "审查模型未返回可用的响应。");
   let content: unknown;
   try {
-    content = JSON.parse(body.choices[0].message.content);
+    content = JSON.parse(body.data.choices[0].message.content);
   } catch {
     throw new AgentError("MODEL_INVALID_OUTPUT", "审查角色输出不是有效 JSON。");
   }

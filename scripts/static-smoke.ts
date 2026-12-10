@@ -93,13 +93,16 @@ async function exercise(context: BrowserContext) {
   assert.deepEqual(pageErrors, []);
 }
 
-async function exerciseReviewTimeout(context: BrowserContext, acceptancePasses: boolean) {
+async function exerciseReview(context: BrowserContext, scenario: "timeout" | "suggestion" | "unavailable" | "failed-acceptance") {
   const heading = "冒烟测试报告";
   const check = "确认报告标题";
-  await context.addInitScript(() => {
-    const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
-    AbortSignal.timeout = (ms) => originalTimeout(ms === 60_000 ? 250 : ms);
-  });
+  const acceptancePasses = scenario !== "failed-acceptance";
+  if (scenario === "timeout") {
+    await context.addInitScript(() => {
+      const originalTimeout = AbortSignal.timeout.bind(AbortSignal);
+      AbortSignal.timeout = (ms) => originalTimeout(ms === 25_000 ? 250 : ms);
+    });
+  }
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
   let reviewCalls = 0;
@@ -118,8 +121,16 @@ async function exerciseReviewTimeout(context: BrowserContext, acceptancePasses: 
     const request = route.request().postDataJSON();
     if (request.response_format) {
       reviewCalls++;
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      await route.fulfill({ status: 408 }).catch(() => {});
+      const headers = { "access-control-allow-origin": site.origin };
+      if (scenario === "timeout") {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await route.fulfill({ status: 408, headers }).catch(() => {});
+      } else if (scenario === "unavailable") {
+        await route.fulfill({ status: 503, headers });
+      } else {
+        const review = { approved: false, diagnostics: [{ message: "补充核对筛选条件。", path: "src/App.tsx" }] };
+        await route.fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify(review) } }] } });
+      }
       return;
     }
     type Call = [name: string, args: object];
@@ -167,12 +178,17 @@ async function exerciseReviewTimeout(context: BrowserContext, acceptancePasses: 
     console.error(await page.locator("main").innerText(), { reviewCalls });
     throw error;
   });
-  assert.equal(reviewCalls, acceptancePasses ? 1 : 2);
+  assert.equal(reviewCalls, acceptancePasses ? 1 : 0);
   const details = page.locator(".execution-trace");
   if (await details.getAttribute("open") === null) await details.locator("summary").click();
-  await details.getByText(/模型审查超时/).first().waitFor();
   if (acceptancePasses) {
     await details.getByText("已通过 · " + check).waitFor();
+    const expected = {
+      timeout: "模型审查超时",
+      suggestion: "审查建议 · 补充核对筛选条件。",
+      unavailable: "模型审查暂不可用",
+    };
+    await details.getByText(expected[scenario]).waitFor();
     await page.reload();
     await preview.getByRole("heading", { name: heading }).waitFor();
   } else {
@@ -188,12 +204,12 @@ async function main() {
   try {
     await exercise(await browser.newContext());
     console.log("Static export verified: local generation, preview interactions, drafts, history, reload and deletion.");
-    for (const acceptancePasses of [true, false]) {
+    for (const scenario of ["timeout", "suggestion", "unavailable", "failed-acceptance"] as const) {
       const context = await browser.newContext();
-      try { await exerciseReviewTimeout(context, acceptancePasses); }
+      try { await exerciseReview(context, scenario); }
       finally { await context.close(); }
     }
-    console.log("Review timeout verified: a candidate is saved only after browser acceptance passes.");
+    console.log("Advisory review verified: suggestions, timeouts, and service errors allow delivery after browser acceptance. Failed checks preserve the prior version.");
   } finally {
     await browser.close();
   }

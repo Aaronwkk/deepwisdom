@@ -49,7 +49,7 @@ Use context.designer when present to implement the page structure and mobile lay
 Tools are restricted to this project. The finish_task tool enforces the delivery condition.
 Use update_plan to keep the user informed as work happens. Before the first edit, say which user-visible feature you are starting. Report each substantive milestone when it happens and name the next feature or user journey you will check. Use the language of the request, describe what users can see or do, and omit file names, tools and implementation details. Only report work actually completed. Include updates alongside other tool calls when possible.
 Batch related preview actions to smoke-test the core user flows. Use the latest visible text and selectors for expectations and targets. After a failure, use the returned page state to choose a corrected action or reset and replay the setup. Repeating the same missing target without changing the page will not help.
-Call finish_task once the requested changes build and the core preview checks pass. The workflow will independently review the candidate and run the plan's acceptance checks. Avoid spending additional turns on speculative checks and optional refinements.
+Call finish_task once the requested changes build and the core preview checks pass. The workflow will run the plan's acceptance checks and request a brief advisory review. Avoid spending additional turns on speculative checks and optional refinements.
 Skills:
 ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
     },

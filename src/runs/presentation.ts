@@ -5,7 +5,7 @@ const stageLabels: Record<string, string> = {
   plan: "正在梳理这次要完成的功能",
   handoff: "正在安排页面布局和使用流程",
   generate: "正在实现计划中的功能",
-  review: "正在核对改动是否符合需求",
+  review: "正在快速检查核心功能",
   build: "正在准备预览",
   verify: "正在试用页面，核对主要操作",
 };
@@ -52,7 +52,11 @@ export function summarizeRunProgress(events: RunEvent[]) {
         label = "页面布局将按本次功能计划继续制作";
         break;
       case "review_timed_out":
+      case "review_unavailable":
         label = payload.message;
+        break;
+      case "review_note":
+        label = `审查建议 · ${payload.message}`;
         break;
       case "version_committed":
         label = "新版本已保存，可以查看预览";
