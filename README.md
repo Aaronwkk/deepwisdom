@@ -2,6 +2,8 @@
 
 通过静态网页体验待办清单生成、元素点选、Monaco 源码编辑、预览和版本历史。项目、草稿、任务记录、Skills 和模板保存在当前浏览器的 `localStorage`。
 
+[笔试作业说明](./docs/delivery/interview-submission.md)
+
 ## 运行与部署
 
 使用 Node.js 22.13 或更高版本构建。
