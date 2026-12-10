@@ -74,6 +74,8 @@ ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
       signal: AbortSignal.any([input.signal, AbortSignal.timeout(90_000)]),
     },
   );
+  if (response.status === 401)
+    throw new AgentError("MODEL_AUTH_FAILED", "DeepSeek 拒绝了当前 API 令牌。");
   if (!response.ok)
     throw new AgentError(
       "MODEL_REQUEST_FAILED",

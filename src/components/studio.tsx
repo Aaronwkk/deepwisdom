@@ -16,7 +16,7 @@ import { discardDraft, saveDraft } from "../projects/drafts";
 import { createRun } from "../runs/repository";
 import { resumeRun } from "../runs/browser";
 import type { StoredRun } from "../runs/contracts";
-import { describeRunFailure } from "../runs/presentation";
+import { describeRunFailure, isModelAuthFailure } from "../runs/presentation";
 import { runners } from "../core/extensions";
 import { listTemplates } from "../catalog/admin";
 import { discardArtifact } from "../preview/artifacts";
@@ -499,7 +499,12 @@ export function Studio({ projectId }: { projectId?: string }) {
                         events={run.events}
                       />
                       {run.status === "failed" && (
-                        <p className="run-error">{describeRunFailure(run)}</p>
+                        <div>
+                          <p className="run-error">{describeRunFailure(run)}</p>
+                          {isModelAuthFailure(run) && (
+                            <Link href="/platform/model/" className="run-preview-link">打开模型与令牌设置 ↗</Link>
+                          )}
+                        </div>
                       )}
                       {run.status === "succeeded" && (
                         <div className="run-delivery">

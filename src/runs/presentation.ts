@@ -60,9 +60,19 @@ export function summarizeRunProgress(events: RunEvent[]) {
   return { plan, steps };
 }
 
-export function describeRunFailure(
-  run: Pick<RunView, "errorCode" | "errorMessage">,
-) {
+type RunFailure = Pick<RunView, "errorCode" | "errorMessage">;
+
+export function isModelAuthFailure(run: RunFailure) {
+  return run.errorCode === "MODEL_AUTH_FAILED" || (
+    run.errorCode === "MODEL_REQUEST_FAILED" &&
+    /^(?:模型工具调用|审查模型)请求失败（HTTP 401）/.test(run.errorMessage ?? "")
+  );
+}
+
+export function describeRunFailure(run: RunFailure) {
+  if (isModelAuthFailure(run)) {
+    return "DeepSeek 拒绝了当前 API 令牌。请更换令牌后重新提交，或清除令牌使用本地演示。";
+  }
   if (
     run.errorCode === "RUN_TIMEOUT" ||
     /operation was aborted due to timeout/i.test(run.errorMessage ?? "")
