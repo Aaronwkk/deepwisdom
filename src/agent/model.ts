@@ -26,9 +26,9 @@ export class AgentError extends Error {
 }
 
 export async function reviewCandidate(input: RoleInput): Promise<RoleOutput> {
-  const MODEL_API_KEY = input.model?.apiKey ?? process.env[input.model?.apiKeyEnv ?? "MODEL_API_KEY"];
-  const MODEL_NAME = input.model?.name ?? process.env.MODEL_NAME;
-  const MODEL_BASE_URL = input.model?.baseUrl ?? process.env.MODEL_BASE_URL;
+  const MODEL_API_KEY = input.model?.apiKey;
+  const MODEL_NAME = input.model?.name;
+  const MODEL_BASE_URL = input.model?.baseUrl;
   if (!MODEL_API_KEY || !MODEL_NAME || !MODEL_BASE_URL) {
     throw new AgentError("MODEL_NOT_CONFIGURED", "请配置模型服务。");
   }
@@ -51,7 +51,7 @@ export async function reviewCandidate(input: RoleInput): Promise<RoleOutput> {
 Return a JSON object {"approved":true,"diagnostics":[]} when the requirements are satisfied, or {"approved":false,"diagnostics":[{"message":"specific issue","path":"optional file"}]}.
 Review actual source and report concrete issues. Do not invent additional product requirements or claim to have executed code. Identical text on different elements is allowed.
 Use recentChanges as background for interpreting references in the current request.
-Review the reported file changes and tool evidence against the plan's checks. Independently assess the source. The server will replay browser checks on the final artifact.
+Review the reported file changes and tool evidence against the plan's checks. Independently assess the source. The browser will replay the checks on the final artifact.
 Skills:
 ${input.skills.map((skill) => `${skill.name}\n${skill.body}`).join("\n\n")}`,
           },

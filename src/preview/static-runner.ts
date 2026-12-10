@@ -1,4 +1,4 @@
-import { Script } from "node:vm";
+import ts from "typescript";
 import {
   filesSchema,
   type Diagnostic,
@@ -46,8 +46,9 @@ export function validateFiles(
       ];
     }
     paths.add(file.path);
-    size += Buffer.byteLength(file.content, "utf8");
-    if (Buffer.byteLength(file.content, "utf8") > 200_000) {
+    const bytes = new TextEncoder().encode(file.content).byteLength;
+    size += bytes;
+    if (bytes > 200_000) {
       return [
         { stage: "files", path: file.path, message: "单文件超过 200 KB。" },
       ];
@@ -68,20 +69,16 @@ export const staticRunner: Runner = {
   async build(template, files) {
     const diagnostics = validateFiles(template, files);
     if (diagnostics.length) return { artifactId: "", diagnostics };
-    const script = files.find((file) => file.path === "app.js")!;
-    try {
-      new Script(script.content, { filename: "app.js" });
-    } catch (error) {
-      return {
+    for (const file of files.filter(({ path }) => path.endsWith(".js"))) {
+      const { diagnostics = [] } = ts.transpileModule(file.content, {
+        fileName: file.path,
+        compilerOptions: { target: ts.ScriptTarget.ES2022 },
+        reportDiagnostics: true,
+      });
+      const error = diagnostics.find((item) => item.category === ts.DiagnosticCategory.Error);
+      if (error) return {
         artifactId: "",
-        diagnostics: [
-          {
-            stage: "build",
-            path: "app.js",
-            message:
-              error instanceof Error ? error.message : "JavaScript 语法错误。",
-          },
-        ],
+        diagnostics: [{ stage: "build", path: file.path, message: ts.flattenDiagnosticMessageText(error.messageText, "\n") }],
       };
     }
     return { artifactId: await writeArtifact(files), diagnostics: [] };

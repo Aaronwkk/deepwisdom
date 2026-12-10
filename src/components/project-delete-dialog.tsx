@@ -1,5 +1,6 @@
 "use client";
 
+import { deleteProject } from "../projects/repository";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 export function ProjectDeleteDialog({ project, onClose, onDeleted }: {
@@ -21,11 +22,7 @@ export function ProjectDeleteDialog({ project, onClose, onDeleted }: {
     setPending(true);
     setError("");
     try {
-      const response = await fetch(`/api/projects/${project.id}`, { method: "DELETE" });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.error ?? "删除失败，请重试。");
-      }
+      await deleteProject(project.id);
       dialog.current?.close();
       onDeleted(project.id);
     } catch (reason) {

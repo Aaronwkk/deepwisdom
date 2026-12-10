@@ -10,12 +10,6 @@ const stageLabels: Record<string, string> = {
   verify: "正在试用页面，核对主要操作",
 };
 
-export const productProgressEvents = [
-  "stage_started", "plan_ready", "plan_updated", "design_skipped", "repair_requested",
-  "acceptance_started", "acceptance_passed", "acceptance_failed",
-  "version_committed", "failed",
-] as const;
-
 export function summarizeRunProgress(events: RunEvent[]) {
   const steps: { seq: number; label: string }[] = [];
   const reported = new Set<string>();
@@ -76,21 +70,23 @@ export function describeRunFailure(
     return "任务超时。当前预览可继续使用，可以重新提交需求。";
   }
   switch (run.errorCode) {
-    case "WORKER_RESTARTED":
+    case "INTERRUPTED":
       return "任务执行中断，可以重新提交需求。";
     case "BASE_CONFLICT":
       return "项目版本已更新。刷新后基于当前版本继续修改。";
     case "AGENT_BUDGET_EXCEEDED":
       return "这次没有完成全部改动，可以先提交最重要的一项。";
     case "VALIDATION_FAILED":
-      return "本次改动未通过检查，当前预览可继续使用。";
+      return run.errorMessage ?? "本次改动未通过检查，当前预览可继续使用。";
+    case "DEMO_REQUEST_UNSUPPORTED":
+      return run.errorMessage ?? "可输入待办清单示例，或把标题改为「新标题」。";
     case "DESIGN_INVALID":
       return "这次在安排页面布局时中断，可以重新提交需求。";
     case "MODEL_NOT_CONFIGURED":
       return "模型服务尚未配置。配置后即可重新提交需求。";
     case "MODEL_REQUEST_FAILED":
-      return "模型服务暂时无法响应，可以稍后重试。";
+      return run.errorMessage ?? "模型服务暂时无法响应，可以稍后重试。";
     default:
-      return "这次任务未完成，当前预览可继续使用。";
+      return run.errorMessage ?? "这次任务未完成，当前预览可继续使用。";
   }
 }

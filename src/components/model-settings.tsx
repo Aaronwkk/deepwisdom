@@ -1,92 +1,68 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
-type Settings = { model: string; hasToken: boolean };
-const endpoint = "/api/platform/model";
+import { useEffect, useState, type FormEvent } from "react";
+import { clearModelToken, deepseekSettings, saveDeepseekSettings } from "../agent/model-settings";
 
 export function ModelSettings() {
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const [settings, setSettings] = useState<ReturnType<typeof deepseekSettings>>();
   const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    const controller = new AbortController();
-    async function load() {
-      try {
-        const response = await fetch(endpoint, { signal: controller.signal });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error);
-        setSettings(data);
-      } catch (reason) {
-        if (!controller.signal.aborted)
-          setError(reason instanceof Error ? reason.message : "无法读取模型配置。");
-      }
-    }
-    void load();
-    return () => controller.abort();
+    try { setSettings(deepseekSettings()); }
+    catch (reason) { setError((reason as Error).message); }
   }, []);
 
-  async function save(event: React.FormEvent<HTMLFormElement>) {
+  function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!settings || busy) return;
-    setBusy(true);
+    if (!settings) return;
     setError("");
     setNotice("");
     try {
-      const replacement = token.trim();
-      const response = await fetch(endpoint, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: settings.model, ...(replacement && { token: replacement }) }),
-      });
-      if (!response.ok) throw new Error((await response.json()).error);
-      setSettings({ model: settings.model.trim(), hasToken: settings.hasToken || Boolean(replacement) });
+      saveDeepseekSettings(settings.model, token);
       setToken("");
-      setNotice("配置已保存，将用于接下来开始的任务。");
+      setSettings(deepseekSettings());
+      setNotice("模型设置已保存。");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "无法保存模型配置。");
-    } finally {
-      setBusy(false);
+      setError(reason instanceof Error ? reason.message : "保存设置失败。");
     }
   }
 
-  if (!settings) return error
-    ? <p role="alert" className="login-error">{error}</p>
-    : <p role="status">正在读取模型配置…</p>;
+  function clear() {
+    try {
+      clearModelToken();
+      setToken("");
+      setSettings(deepseekSettings());
+      setError("");
+      setNotice("已切换到本地演示。");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "清除令牌失败。");
+    }
+  }
 
+  if (!settings) return <p role={error ? "alert" : "status"}>{error || "正在读取模型设置…"}</p>;
   return (
     <section className="catalog-detail model-form">
       <h2>DeepSeek</h2>
       <form onSubmit={save}>
         <label>
           模型名称
-          <input
-            required
-            pattern="deepseek-[a-z0-9\-]+"
-            maxLength={80}
-            value={settings.model}
-            disabled={busy}
-            onChange={(event) => setSettings({ ...settings, model: event.target.value })}
-          />
+          <input required pattern="deepseek-[a-z0-9\-]+" maxLength={80} value={settings.model}
+            onChange={(event) => setSettings({ ...settings, model: event.target.value })} />
         </label>
         <label>
           API 令牌
-          <input
-            type="password"
-            autoComplete="new-password"
-            maxLength={512}
-            value={token}
-            disabled={busy}
-            placeholder={settings.hasToken ? "留空沿用已配置的令牌" : "输入 DeepSeek API 令牌"}
-            onChange={(event) => setToken(event.target.value)}
-          />
+          <input type="password" autoComplete="new-password" maxLength={512} value={token}
+            placeholder={settings.hasToken ? "留空沿用此标签页的令牌" : "输入 DeepSeek API 令牌"}
+            onChange={(event) => setToken(event.target.value)} />
         </label>
         {error && <p role="alert" className="login-error">{error}</p>}
         {notice && <p role="status" className="admin-notice">{notice}</p>}
-        <button className="primary" disabled={busy}>{busy ? "正在保存…" : "保存配置"}</button>
+        <div className="workspace-actions">
+          <button className="primary">保存设置</button>
+          {settings.hasToken && <button type="button" className="subtle" onClick={clear}>清除令牌</button>}
+        </div>
       </form>
     </section>
   );

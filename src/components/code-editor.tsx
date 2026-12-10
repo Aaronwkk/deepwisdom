@@ -1,12 +1,49 @@
 "use client";
 
 import Editor, { loader } from "@monaco-editor/react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { editor } from "monaco-editor";
 import type { SourceFile } from "../core/contracts";
+import { studioAssetsPath } from "../core/site-assets";
 import type { CodeLocation } from "../projects/code-reference";
 
-loader.config({ paths: { vs: "/api/editor/vs" } });
+type Monaco = typeof import("monaco-editor");
+let editorReady: Promise<void> | undefined;
+
+function loadEditor() {
+  editorReady ??= new Promise<void>((resolve, reject) => {
+    const stylesheet = document.createElement("link");
+    stylesheet.rel = "stylesheet";
+    stylesheet.href = `${studioAssetsPath}/monaco/monaco.css`;
+
+    const script = document.createElement("script");
+    script.type = "module";
+    script.src = `${studioAssetsPath}/monaco/monaco.js`;
+
+    function failed() {
+      stylesheet.remove();
+      script.remove();
+      reject(new Error("无法加载源码编辑器。"));
+    }
+
+    const styleReady = new Promise<void>((ready) => {
+      stylesheet.onload = () => ready();
+      stylesheet.onerror = failed;
+    });
+    script.onerror = failed;
+    script.onload = () => {
+      const { monaco } = window as Window & { monaco?: Monaco };
+      if (!monaco) return failed();
+      loader.config({ monaco });
+      void styleReady.then(resolve);
+    };
+    document.head.append(stylesheet, script);
+  }).catch((error: unknown) => {
+    editorReady = undefined;
+    throw error;
+  });
+  return editorReady;
+}
 
 export function CodeEditor({
   projectId,
@@ -23,7 +60,18 @@ export function CodeEditor({
   onChange: (path: string, content: string) => void;
   onReference?: (location: CodeLocation) => void;
 }) {
-  const monacoRef = useRef<typeof import("monaco-editor") | null>(null);
+  const monacoRef = useRef<Monaco | null>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    loadEditor().then(
+      () => { if (active) setReady(true); },
+      (reason: Error) => { if (active) setError(reason.message); },
+    );
+    return () => { active = false; };
+  }, []);
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   function addReference() {
     const instance = editorRef.current;
@@ -49,6 +97,11 @@ export function CodeEditor({
         .forEach((model) => model.dispose());
     },
     [projectId],
+  );
+  if (!ready) return (
+    <p className="editor-loading" role={error ? "alert" : "status"}>
+      {error || "正在打开编辑器…"}
+    </p>
   );
   const extension = path.split(".").pop();
   const language =

@@ -26,7 +26,7 @@ export const reactSkills: Skill[] = [
 export const reactTemplate: Template = {
   id: "react-vite",
   version: 2,
-  name: "React + Vite",
+  name: "React",
   description: "用组件与状态构建交互应用，固定 React 依赖。",
   stackId: "react",
   runner: { id: "react-vite", version: 2 },
@@ -70,7 +70,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 64px 32px; }`,
     {
       path: "README.md",
       content:
-        "# React application\n\nEntry: index.html and src/main.tsx. Main component: src/App.tsx. Styles: src/styles.css.\nCreate components in src as needed. Use React and browser APIs. Keep index.html unchanged.\nThe build_project tool runs Vite. Use inspect_preview to observe browser output and test interactions before delivery.\n",
+        "# React application\n\nEntry: index.html and src/main.tsx. Main component: src/App.tsx. Styles: src/styles.css.\nCreate components in src as needed. Use React and browser APIs. Keep index.html unchanged.\nThe build_project tool compiles React and TypeScript in the browser. Use inspect_preview to observe browser output and test interactions before delivery.\n",
     },
   ],
 };

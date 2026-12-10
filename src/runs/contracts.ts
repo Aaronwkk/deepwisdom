@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { filesSchema } from "../core/contracts";
+import { filesSchema, type ExecutionManifest } from "../core/contracts";
+import { newId } from "../storage/local";
 import { codeReferenceSchema } from "../projects/code-reference";
 
 export const runRequestSchema = z.discriminatedUnion("kind", [
@@ -54,5 +55,27 @@ export interface RunEvent {
     plan?: { title: string; deliverables: string[] };
     progress?: { completed: string[]; next: string };
     message: string;
+  };
+}
+
+
+export interface StoredRun extends RunView {
+  input: RunRequest;
+  events: RunEvent[];
+  manifest?: ExecutionManifest;
+}
+
+export function queuedRun(input: RunRequest): StoredRun {
+  return {
+    id: newId(),
+    kind: input.kind,
+    status: "queued",
+    input,
+    events: [{ seq: 1, type: "queued", payload: { message: "任务已排队" } }],
+    request: input.kind === "generate" ? input.request : "应用手工修改",
+    errorCode: null,
+    errorMessage: null,
+    resultVersionId: null,
+    summary: null,
   };
 }

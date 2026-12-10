@@ -1,7 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import type { Skill, Template } from "../core/contracts";
+import { catalogAction, catalogActions, catalogList, catalogVersion, saveCatalogDraft } from "../catalog/admin";
+import { previewGithubSkill } from "../skills/github-import";
 
 type Kind = "skills" | "templates";
 type Entry = {
@@ -43,25 +46,8 @@ const newTemplate: Template = {
   ],
 };
 
-async function api(path: string, body?: unknown) {
-  const response = await fetch(
-    path,
-    body
-      ? {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        }
-      : undefined,
-  );
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? "操作失败。");
-  return data;
-}
-
 export function Admin({ platformSkills = false }: { platformSkills?: boolean }) {
   const [kind, setKind] = useState<Kind>("skills");
-  const endpoint = platformSkills ? "/api/platform/skills" : `/api/admin/${kind}`;
   const [items, setItems] = useState<Entry[]>([]);
   const [selected, setSelected] = useState<Entry | null>(null);
   const [draft, setDraft] = useState<Skill | Template>(newSkill);
@@ -74,10 +60,10 @@ export function Admin({ platformSkills = false }: { platformSkills?: boolean }) 
   const [importUrl, setImportUrl] = useState("");
   const [publishedPreview, setPublishedPreview] = useState<unknown>(null);
   const load = useCallback(async () => {
-    const data = (await api(endpoint)) as Entry[];
+    const data = catalogList(kind);
     setItems(data);
     return data;
-  }, [endpoint]);
+  }, [kind]);
   function choose(item: Entry | null) {
     const definition =
       item?.draft ?? (kind === "skills" ? newSkill : newTemplate);
@@ -126,7 +112,7 @@ export function Admin({ platformSkills = false }: { platformSkills?: boolean }) 
     setError("");
     setNotice("");
     try {
-      const imported = (await api("/api/platform/skill-import", { url: importUrl })) as Skill;
+      const imported = await previewGithubSkill(importUrl.trim());
       const existing = items.find(({ draft }) =>
         "body" in draft && draft.source?.repository === imported.source?.repository &&
         draft.source?.path === imported.source?.path,
@@ -166,10 +152,7 @@ export function Admin({ platformSkills = false }: { platformSkills?: boolean }) 
               stackId: (draft as Template).stackId,
             }
           : draft;
-      await api(endpoint, {
-        revision: selected?.revision ?? 0,
-        definition,
-      });
+      await saveCatalogDraft(kind, selected?.revision ?? 0, definition);
       const data = await load();
       choose(data.find((item) => item.id === draft.id) ?? null);
       setNotice("草稿已保存");
@@ -185,11 +168,7 @@ export function Admin({ platformSkills = false }: { platformSkills?: boolean }) 
     setError("");
     setNotice("");
     try {
-      await api(`${endpoint}/${encodeURIComponent(selected.id)}`, {
-        revision: selected.revision,
-        action,
-        version,
-      });
+      await catalogAction(kind, selected.id, selected.revision, catalogActions.parse(action), version);
       const data = await load();
       choose(data.find((item) => item.id === selected.id) ?? null);
       setNotice(
@@ -218,21 +197,10 @@ export function Admin({ platformSkills = false }: { platformSkills?: boolean }) 
     <main className="admin-page">
       <header className="admin-header">
         <div>
-          <a href="/">← 工作空间</a>
-          <h1>{platformSkills ? "平台 Skills" : "管理空间"}</h1>
-          <p>{platformSkills ? "管理供各项目 Agent 使用的 Skill 和版本。" : "维护应用构建所需的技能与模板。"}</p>
+          <Link href="/">← 工作空间</Link>
+          <h1>{platformSkills ? "平台 Skills" : "本地目录"}</h1>
+          <p>{platformSkills ? "管理当前浏览器中的 Skill 和版本。" : "维护当前浏览器中的技能与模板。"}</p>
         </div>
-        {!platformSkills && (
-        <button
-          className="subtle"
-          onClick={async () => {
-            await fetch("/api/session", { method: "DELETE" });
-            window.location.href = "/";
-          }}
-        >
-          退出登录
-        </button>
-        )}
       </header>
       {!platformSkills && (
       <div className="admin-tabs">
@@ -497,9 +465,7 @@ export function Admin({ platformSkills = false }: { platformSkills?: boolean }) 
                     onClick={async () => {
                       try {
                         setPublishedPreview(
-                          await api(
-                            `${endpoint}/${encodeURIComponent(selected.id)}?version=${version}`,
-                          ),
+                          catalogVersion(kind, selected.id, version),
                         );
                       } catch (reason) {
                         setError(

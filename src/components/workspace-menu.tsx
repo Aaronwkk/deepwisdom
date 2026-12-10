@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-export function WorkspaceMenu({ isAdmin }: { isAdmin: boolean }) {
+export function WorkspaceMenu() {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -44,7 +44,7 @@ export function WorkspaceMenu({ isAdmin }: { isAdmin: boolean }) {
         <nav id="workspace-menu-links" className="workspace-menu-links" aria-label="个人空间">
           <Link href="/platform/skills" onClick={() => setOpen(false)}>平台 Skills</Link>
           <Link href="/platform/model" onClick={() => setOpen(false)}>模型与令牌</Link>
-          {isAdmin && <Link href="/admin" onClick={() => setOpen(false)}>管理后台</Link>}
+          <Link href="/admin" onClick={() => setOpen(false)}>本地目录</Link>
         </nav>
       )}
     </div>

@@ -171,7 +171,6 @@ export interface AgentRole {
 export interface ModelConfiguration {
   name?: string;
   baseUrl?: string;
-  apiKeyEnv?: string;
   apiKey?: string;
 }
 

@@ -1,10 +1,8 @@
-import { randomUUID } from "node:crypto";
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { roles } from "../core/extensions";
 import type { AgentPlan, Diagnostic, FileChange, SourceFile, VerificationEvidence } from "../core/contracts";
 import { roleOutputSchema } from "../core/contracts";
-import { transaction } from "../db/client";
-import { appendEvent, recordEvent } from "../runs/repository";
+import { commitRun, recordEvent } from "../runs/repository";
 import { discardArtifact } from "../preview/artifacts";
 import { inspectArtifact, verifyArtifact } from "../preview/verify";
 import type { RunContext } from "./context";
@@ -36,14 +34,13 @@ export async function executeGraph(
   const request = selection
     ? `${userRequest}\nApply the requested edit only to the selected text element. Preserve all other elements and behavior. Selection: ${JSON.stringify(selection)}`
     : userRequest;
-  let committedArtifact = "";
   async function stage<T>(
     name: string,
     action: (onModelCall: () => void) => Promise<T>,
     roleId?: string,
   ): Promise<T> {
     signal.throwIfAborted();
-    await recordEvent(context.runId, "stage_started", {
+    await recordEvent(context.projectId, context.runId, "stage_started", {
       stage: name,
       roleId,
       message: stageLabel(name),
@@ -55,7 +52,7 @@ export async function executeGraph(
       result = await action(() => { modelCalls++; });
       if (name !== "commit") signal.throwIfAborted();
     } catch (error) {
-      await recordEvent(context.runId, "stage_failed", {
+      await recordEvent(context.projectId, context.runId, "stage_failed", {
         stage: name,
         roleId,
         durationMs: Math.round(performance.now() - start),
@@ -65,7 +62,7 @@ export async function executeGraph(
       throw error;
     }
     if (name !== "commit") {
-      await recordEvent(context.runId, "stage_completed", {
+      await recordEvent(context.projectId, context.runId, "stage_completed", {
         stage: name,
         roleId,
         durationMs: Math.round(performance.now() - start),
@@ -93,7 +90,7 @@ export async function executeGraph(
             if (!plan || role.id !== "designer" || role.capability !== "context" ||
               !(error instanceof AgentError) || error.code !== "DESIGN_INVALID") throw error;
             signal.throwIfAborted();
-            await recordEvent(context.runId, "design_skipped", {
+            await recordEvent(context.projectId, context.runId, "design_skipped", {
               stage: "handoff",
               roleId: role.id,
               message: error.message,
@@ -104,14 +101,14 @@ export async function executeGraph(
         if (result.kind === "plan") {
           const { title, steps, checks, deliverables } = result;
           plan = { title, steps, checks, deliverables };
-          await recordEvent(context.runId, "plan_ready", {
+          await recordEvent(context.projectId, context.runId, "plan_ready", {
             roleId: role.id,
             message: title + "\n" + steps.map((step, index) => (index + 1) + ". " + step).join("\n"),
             ...(deliverables ? { plan: { title, deliverables } } : {}),
           });
         } else if (result.kind === "context") {
           roleContext[role.id] = result.data;
-          await recordEvent(context.runId, "handoff_completed", { roleId: role.id, message: result.summary });
+          await recordEvent(context.projectId, context.runId, "handoff_completed", { roleId: role.id, message: result.summary });
         } else {
           throw new AgentError("INVALID_ROLE_OUTPUT", "准备角色应交付计划或结构化上下文。");
         }
@@ -140,7 +137,7 @@ export async function executeGraph(
               codeReference,
               context: state.roleContext,
               emit: (event) =>
-                recordEvent(context.runId, event.type, {
+                recordEvent(context.projectId, context.runId, event.type, {
                   roleId: role.id,
                   message: event.message,
                   ...(event.toolName ? { toolName: event.toolName } : {}),
@@ -224,10 +221,10 @@ export async function executeGraph(
           return { diagnostics: await verifyArtifact(state.artifactId, signal) };
         }
         for (const check of state.plan.checks) {
-          await recordEvent(context.runId, "acceptance_started", { message: check.description });
+          await recordEvent(context.projectId, context.runId, "acceptance_started", { message: check.description });
           const observation = await inspectArtifact(state.artifactId, signal, check.actions, check.viewport);
           if (observation.diagnostics.length) {
-            await recordEvent(context.runId, "acceptance_failed", { message: check.description });
+            await recordEvent(context.projectId, context.runId, "acceptance_failed", { message: check.description });
             return {
               diagnostics: observation.diagnostics.map((diagnostic) => ({
                 ...diagnostic,
@@ -235,13 +232,13 @@ export async function executeGraph(
               })),
             };
           }
-          await recordEvent(context.runId, "acceptance_passed", { message: check.description });
+          await recordEvent(context.projectId, context.runId, "acceptance_passed", { message: check.description });
         }
         return { diagnostics: [] };
       }),
     )
     .addNode("repair", async (state) => {
-      await recordEvent(context.runId, "repair_requested", {
+      await recordEvent(context.projectId, context.runId, "repair_requested", {
         stage: "repair",
         attempt: state.repairs + 1,
         message: state.diagnostics.map((item) => item.message).join("\n"),
@@ -257,61 +254,7 @@ export async function executeGraph(
     })
     .addNode("commit", (state) =>
       stage("commit", async () => {
-        await transaction(async (client) => {
-          const run = await client.query(
-            "SELECT status FROM runs WHERE id = $1 FOR UPDATE",
-            [context.runId],
-          );
-          if (run.rows[0]?.status !== "running")
-            throw new AgentError("INVALID_RUN", "任务已结束。");
-          const baseline = await client.query(
-            "SELECT head_version_id IS NOT DISTINCT FROM $2::uuid AS current FROM projects WHERE id = $1 FOR UPDATE",
-            [context.projectId, context.baseVersionId],
-          );
-          if (!baseline.rows[0]?.current)
-            throw new AgentError(
-              "BASE_CONFLICT",
-              "项目基线已变更，请重新提交。",
-            );
-          signal.throwIfAborted();
-          const id = randomUUID();
-          await client.query(
-            `INSERT INTO versions(id, project_id, parent_id, source_run_id, source_files, artifact_id, template_id, template_version, summary)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-            [
-              id,
-              context.projectId,
-              context.baseVersionId,
-              context.runId,
-              JSON.stringify(state.files),
-              state.artifactId,
-              context.template.id,
-              context.template.version,
-              state.summary,
-            ],
-          );
-          await client.query(
-            "UPDATE projects SET head_version_id = $2 WHERE id = $1",
-            [context.projectId, id],
-          );
-          await client.query(
-            "UPDATE runs SET status = 'succeeded', result_version_id = $2, updated_at = now() WHERE id = $1",
-            [context.runId, id],
-          );
-          await appendEvent(client, context.runId, "version_committed", {
-            message: state.summary,
-          });
-          if (
-            context.request.kind === "edit" &&
-            context.request.draftRevision !== undefined
-          ) {
-            await client.query(
-              "DELETE FROM drafts WHERE project_id = $1 AND revision = $2",
-              [context.projectId, context.request.draftRevision],
-            );
-          }
-        });
-        committedArtifact = state.artifactId;
+        await commitRun(context.projectId, context.runId, state.files, state.summary, signal);
         return {};
       }),
     )
@@ -358,9 +301,7 @@ export async function executeGraph(
       { signal, recursionLimit: 30 },
     );
   } finally {
-    for (const id of artifacts) {
-      if (id !== committedArtifact) await discardArtifact(id);
-    }
+    for (const id of artifacts) await discardArtifact(id);
   }
 }
 

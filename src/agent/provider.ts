@@ -36,9 +36,9 @@ export async function requestToolTurn(
   configuration: ModelConfiguration = {},
   onModelCall?: () => void,
 ) {
-  const MODEL_API_KEY = configuration.apiKey ?? process.env[configuration.apiKeyEnv ?? "MODEL_API_KEY"];
-  const MODEL_NAME = configuration.name ?? process.env.MODEL_NAME;
-  const MODEL_BASE_URL = configuration.baseUrl ?? process.env.MODEL_BASE_URL;
+  const MODEL_API_KEY = configuration.apiKey;
+  const MODEL_NAME = configuration.name;
+  const MODEL_BASE_URL = configuration.baseUrl;
   if (!MODEL_API_KEY || !MODEL_NAME || !MODEL_BASE_URL)
     throw new AgentError("MODEL_NOT_CONFIGURED", "请配置模型服务。");
   onModelCall?.();

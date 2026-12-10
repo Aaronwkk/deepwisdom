@@ -1,29 +1,28 @@
 import { parseDocument } from "yaml";
 import { skillSchema, type Skill } from "../core/contracts";
-import { HttpError } from "../http/errors";
 
 const fileLimit = 160_000;
 
 function parseGithubLink(url: string) {
   const match = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/blob\/([^/?#]+)\/([^?#]+)(?:#L\d+(?:-L\d+)?)?$/.exec(url);
-  if (!match) throw new HttpError(400, "请输入公开 GitHub 仓库中 SKILL.md 的文件链接。");
+  if (!match) throw new Error("请输入公开 GitHub 仓库中 SKILL.md 的文件链接。");
   const [, owner, repo, ref, path] = match;
   const segments = path.split("/").map((segment) => {
     try {
       return decodeURIComponent(segment);
     } catch {
-      throw new HttpError(400, "GitHub 文件路径格式不正确。");
+      throw new Error("GitHub 文件路径格式不正确。");
     }
   });
   if ([owner, repo, ref].some((name) => name === "." || name === "..") ||
       segments.at(-1) !== "SKILL.md" ||
       segments.some((segment) => !segment || segment === "." || segment === ".." || /[/\\\x00-\x1f]/.test(segment))) {
-    throw new HttpError(400, "GitHub 链接必须指向 SKILL.md。");
+    throw new Error("GitHub 链接必须指向 SKILL.md。");
   }
   return { owner, repo, ref, segments };
 }
 
-async function readGithubText(url: string, limit: number, firstLine = false) {
+async function readGithubText(url: string, limit: number) {
   let response: Response;
   try {
     response = await fetch(url, {
@@ -33,10 +32,10 @@ async function readGithubText(url: string, limit: number, firstLine = false) {
       signal: AbortSignal.timeout(8000),
     });
   } catch {
-    throw new HttpError(502, "暂时无法连接 GitHub，请重试。");
+    throw new Error("暂时无法连接 GitHub，请重试。");
   }
-  if (response.status === 404) throw new HttpError(422, "找不到公开文件。分支名称包含斜杠时，请使用提交永久链接。");
-  if (!response.ok || !response.body) throw new HttpError(502, "GitHub 暂时无法提供该文件。");
+  if (response.status === 404) throw new Error("找不到公开文件。分支名称包含斜杠时，请使用提交永久链接。");
+  if (!response.ok || !response.body) throw new Error("GitHub 暂时无法提供该文件。");
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -46,23 +45,16 @@ async function readGithubText(url: string, limit: number, firstLine = false) {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return text + decoder.decode();
-      if (firstLine) {
-        const newline = value.indexOf(10);
-        if (newline >= 0 && size + newline <= limit) {
-          await reader.cancel();
-          return text + decoder.decode(value.subarray(0, newline));
-        }
-      }
       size += value.byteLength;
       if (size > limit) {
         await reader.cancel();
-        throw new HttpError(422, "导入内容超出大小限制。");
+        throw new Error("导入内容超出大小限制。");
       }
       text += decoder.decode(value, { stream: true });
     }
   } catch (error) {
-    if (error instanceof HttpError) throw error;
-    throw new HttpError(502, "读取 GitHub 文件失败，请重试。");
+    if (error instanceof Error) throw error;
+    throw new Error("读取 GitHub 文件失败，请重试。");
   } finally {
     reader.releaseLock();
   }
@@ -70,15 +62,12 @@ async function readGithubText(url: string, limit: number, firstLine = false) {
 
 export async function previewGithubSkill(url: string): Promise<Skill> {
   const { owner, repo, ref, segments } = parseGithubLink(url);
+  const commitUrl = "https://api.github.com/repos/" + owner + "/" + repo + "/commits/" + encodeURIComponent(ref);
   const commit = /^[a-f0-9]{40}$/i.test(ref)
     ? ref
-    : /^From ([a-f0-9]{40}) /i.exec(await readGithubText(
-        "https://github.com/" + owner + "/" + repo + "/commit/" + encodeURIComponent(ref) + ".patch",
-        512,
-        true,
-      ))?.[1];
-  if (!commit)
-    throw new HttpError(502, "无法确认 GitHub 文件的提交版本。");
+    : JSON.parse(await readGithubText(commitUrl, 1_000_000)).sha;
+  if (typeof commit !== "string" || !/^[a-f0-9]{40}$/i.test(commit))
+    throw new Error("无法确认 GitHub 文件的提交版本。");
 
   const encodedPath = segments.map(encodeURIComponent).join("/");
   const markdown = await readGithubText(
@@ -86,9 +75,9 @@ export async function previewGithubSkill(url: string): Promise<Skill> {
     fileLimit,
   );
   const frontmatter = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(markdown);
-  if (!frontmatter) throw new HttpError(422, "SKILL.md 缺少 YAML 元数据。");
+  if (!frontmatter) throw new Error("SKILL.md 缺少 YAML 元数据。");
   const document = parseDocument(frontmatter[1]);
-  if (document.errors.length) throw new HttpError(422, "SKILL.md 元数据格式不正确。");
+  if (document.errors.length) throw new Error("SKILL.md 元数据格式不正确。");
   const name = document.get("name");
   const description = document.get("description");
   const license = document.get("license");
@@ -108,6 +97,6 @@ export async function previewGithubSkill(url: string): Promise<Skill> {
       ...(typeof license === "string" ? { license } : {}),
     },
   });
-  if (!result.success) throw new HttpError(422, "SKILL.md 需要有效的名称、说明和正文，正文最多 40,000 字符。");
+  if (!result.success) throw new Error("SKILL.md 需要有效的名称、说明和正文，正文最多 40,000 字符。");
   return result.data;
 }

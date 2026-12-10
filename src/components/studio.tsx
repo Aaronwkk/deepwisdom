@@ -2,20 +2,37 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ProjectFiles } from "./project-files";
 import { ProjectDeleteDialog } from "./project-delete-dialog";
 import { WorkspaceMenu } from "./workspace-menu";
 import { RunDetails } from "./run-details";
 import { isWritablePath } from "../projects/paths";
-import type { ProjectView, VersionSummary, VersionView } from "../projects/repository";
-import type { RunEvent, RunView } from "../runs/contracts";
-import { describeRunFailure, productProgressEvents } from "../runs/presentation";
-import type { SourceFile } from "../core/contracts";
+import {
+  createProject, getProject, getStoredProject, isActive, listProjects, watchProjects,
+  type ProjectView, type VersionSummary, type VersionView,
+} from "../projects/repository";
+import { discardDraft, saveDraft } from "../projects/drafts";
+import { createRun } from "../runs/repository";
+import { resumeRun } from "../runs/browser";
+import type { StoredRun } from "../runs/contracts";
+import { describeRunFailure } from "../runs/presentation";
+import { runners } from "../core/extensions";
+import { listTemplates } from "../catalog/admin";
+import { discardArtifact } from "../preview/artifacts";
+import { previewDocument } from "../preview/document";
+import { newId } from "../storage/local";
+import { configuredModel } from "../agent/model-settings";
+import type { SourceFile, Template } from "../core/contracts";
 import { codeReferenceSchema, type CodeLocation, type CodeReference } from "../projects/code-reference";
 
 type ProjectSummary = { id: string; name: string };
-const noRunEvents: RunEvent[] = [];
+const projectHref = (id: string) => `/projects/?id=${encodeURIComponent(id)}`;
+
+export function ProjectStudio() {
+  const id = useSearchParams().get("id");
+  return <Studio key={id ?? "home"} projectId={id ?? undefined} />;
+}
 
 function TrashIcon() {
   return (
@@ -25,12 +42,6 @@ function TrashIcon() {
   );
 }
 
-async function readResponse<T>(response: Response): Promise<T> {
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error ?? "请求失败，请重试。");
-  return body as T;
-}
-
 export function Studio({ projectId }: { projectId?: string }) {
   const router = useRouter();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -38,23 +49,21 @@ export function Studio({ projectId }: { projectId?: string }) {
   const [project, setProject] = useState<ProjectView | null>(null);
   const [versions, setVersions] = useState<VersionSummary[]>([]);
   const [historicalVersion, setHistoricalVersion] = useState<VersionView | null>(null);
-  const [pendingVersionId, setPendingVersionId] = useState<string | null>(null);
   const [versionError, setVersionError] = useState("");
-  const versionRequest = useRef<AbortController | null>(null);
   const [name, setName] = useState("");
   const [tab, setTab] = useState<"preview" | "code">("preview");
   const [codeOpened, setCodeOpened] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [runs, setRuns] = useState<RunView[]>([]);
+  const [runs, setRuns] = useState<StoredRun[]>([]);
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [templateId, setTemplateId] = useState("react-vite");
+  const [modelEnabled, setModelEnabled] = useState(false);
+  const [preview, setPreview] = useState<{ html: string; session: string; versionId: string }>();
+  const [previewError, setPreviewError] = useState("");
+  const [previewRevision, setPreviewRevision] = useState(0);
   const [request, setRequest] = useState("");
   const [codeReference, setCodeReference] = useState<CodeReference | null>(null);
-  const [liveTrace, setLiveTrace] = useState<{
-    runId: string;
-    events: RunEvent[];
-  }>();
-  const [reconnectingRunId, setReconnectingRunId] = useState<string | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
   const [chatWidth, setChatWidth] = useState(380);
   const [chatVisible, setChatVisible] = useState(true);
   const [editFiles, setEditFiles] = useState<SourceFile[]>([]);
@@ -73,192 +82,138 @@ export function Studio({ projectId }: { projectId?: string }) {
     ? JSON.stringify(editFiles) !==
       JSON.stringify(project.draft?.files ?? project.files)
     : false;
-  const activeRun = runs.find(
-    (run) => run.status === "queued" || run.status === "running",
-  );
+  const activeRun = runs.find(isActive);
   const headVersionId = project?.headVersionId;
   const viewingHistory = !!historicalVersion;
+  const displayedVersionId = historicalVersion?.id ?? headVersionId;
+  const displayedFiles = historicalVersion?.files ?? project?.files;
+  const template = project?.template;
+  const loadedVersion = useRef<string | undefined>(undefined);
 
-  const loadRuns = useCallback(async () => {
-    if (!projectId) return [];
-    const recent = await fetch(`/api/projects/${projectId}/runs`).then(readResponse<RunView[]>);
-    setRuns(recent);
-    return recent;
-  }, [projectId]);
+  const handleError = useCallback((reason: unknown) => {
+    setError(reason instanceof Error ? reason.message : "操作失败，请重试。");
+  }, []);
 
-  const loadProject = useCallback(async () => {
+  const loadProject = useCallback(() => {
     if (!projectId) return;
-    const current = await fetch(`/api/projects/${projectId}`).then(
-      readResponse<ProjectView>,
-    );
+    const current = getProject(projectId);
+    loadedVersion.current = current.headVersionId;
     setProject(current);
     setEditFiles(current.draft?.files ?? current.files);
     setDraftRevision(current.draft?.revision ?? 0);
     setDraftNotice("");
     setSelection(null);
-    setCodeReference((reference) =>
-      reference?.versionId === current.headVersionId ? reference : null,
-    );
+    setCodeReference((reference) => reference?.versionId === current.headVersionId ? reference : null);
     setSelecting(false);
   }, [projectId]);
 
   useEffect(() => {
+    function update(id?: string) {
+      try {
+        if (!id || id !== projectId) setProjects(listProjects());
+        if (!projectId || (id && id !== projectId)) return;
+        const current = getStoredProject(projectId);
+        if (current.versions[0].id !== loadedVersion.current) loadProject();
+        setVersions(current.versions);
+        setRuns(current.runs);
+      } catch (reason) {
+        if (id && id === projectId) {
+          setProject(null);
+          setProjects(listProjects());
+        }
+        handleError(reason);
+      }
+    }
+    update();
+    try {
+      setModelEnabled(!!configuredModel());
+      const available = listTemplates();
+      setTemplates(available);
+      setTemplateId(available.find(({ id }) => id === "react-vite")?.id ?? available[0]?.id ?? "");
+      if (projectId) resumeRun(projectId).catch(handleError);
+    } catch (reason) { handleError(reason); }
+    return watchProjects(update);
+  }, [projectId, loadProject, handleError]);
+
+  useEffect(() => {
+    if (!template || !displayedVersionId || !displayedFiles) return;
     let active = true;
-    fetch("/api/session")
-      .then(readResponse<{ isAdmin: boolean }>)
-      .then((session) => {
-        if (active) setIsAdmin(session.isAdmin);
-      })
-      .catch(() => {});
-    fetch("/api/projects")
-      .then(readResponse<ProjectSummary[]>)
-      .then((recent) => {
-        if (active) setProjects(recent);
-      })
-      .catch((reason: Error) => {
-        if (active) setError(reason.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    const session = newId();
+    setPreview(undefined);
+    setPreviewError("");
+    async function build() {
+      const runner = runners.resolve(template!.runner);
+      const result = await runner.build(template!, displayedFiles!);
+      try {
+        if (result.diagnostics.length) throw new Error(result.diagnostics[0].message);
+        if (active) setPreview({
+          html: previewDocument(result.artifactId, session),
+          session,
+          versionId: displayedVersionId!,
+        });
+      } finally {
+        if (result.artifactId) await discardArtifact(result.artifactId);
+      }
+    }
+    build().catch((reason: Error) => { if (active) setPreviewError(reason.message); });
+    return () => { active = false; };
+  }, [template, displayedVersionId, displayedFiles, previewRevision]);
 
-  useEffect(() => {
-    loadProject().catch((reason: Error) => setError(reason.message));
-    loadRuns().catch((reason: Error) => setError(reason.message));
-  }, [loadProject, loadRuns]);
-
-  useEffect(() => {
-    return () => versionRequest.current?.abort();
-  }, [projectId]);
-
-  useEffect(() => {
-    if (!projectId || !headVersionId) return;
-    const controller = new AbortController();
-    fetch(`/api/projects/${projectId}/versions`, { signal: controller.signal })
-      .then(readResponse<VersionSummary[]>)
-      .then((items) => {
-        if (!controller.signal.aborted) setVersions(items);
-      })
-      .catch((reason: Error) => {
-        if (!controller.signal.aborted) setVersionError(reason.message);
-      });
-    return () => controller.abort();
-  }, [projectId, headVersionId]);
-
-  async function openVersion(versionId: string) {
+  function openVersion(versionId: string) {
     if (!project) return;
-    versionRequest.current?.abort();
     setVersionError("");
     setTab("preview");
     if (selecting) toggleSelection();
     setSelection(null);
     if (versionId === project.headVersionId) {
       setHistoricalVersion(null);
-      setPendingVersionId(null);
       return;
     }
-    const controller = new AbortController();
-    versionRequest.current = controller;
-    setPendingVersionId(versionId);
     try {
-      const version = await fetch(`/api/projects/${project.id}/versions/${versionId}`, {
-        signal: controller.signal,
-      }).then(readResponse<VersionView>);
-      if (!controller.signal.aborted) setHistoricalVersion(version);
+      const version = getStoredProject(project.id).versions.find(({ id }) => id === versionId);
+      if (!version) throw new Error("版本不存在。");
+      setHistoricalVersion(version);
     } catch (reason) {
-      if (!controller.signal.aborted) {
-        setVersionError(reason instanceof Error ? reason.message : "读取版本失败。");
-      }
-    } finally {
-      if (!controller.signal.aborted) setPendingVersionId(null);
+      setVersionError(reason instanceof Error ? reason.message : "读取版本失败。");
     }
   }
 
   useEffect(() => {
-    if (!project || viewingHistory) return;
-    const sessionId = new URL(project.previewUrl).pathname.split("/")[4];
+    if (!preview || !headVersionId || viewingHistory) return;
     function receive(event: MessageEvent) {
       if (
         event.source !== previewFrame.current?.contentWindow ||
-        event.origin !== "null" ||
-        event.data?.sessionId !== sessionId ||
+        event.origin !== "null" || event.data?.sessionId !== preview!.session ||
         event.data?.type !== "atoms:element-selected"
-      )
-        return;
+      ) return;
       const { elementId, text } = event.data;
-      if (
-        typeof elementId !== "string" ||
-        !/^[a-zA-Z0-9_-]{1,100}$/.test(elementId) ||
-        typeof text !== "string" ||
-        text.length > 3000
-      )
-        return;
-      setSelection({ versionId: project!.headVersionId, elementId, text });
+      if (typeof elementId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(elementId) ||
+        typeof text !== "string" || text.length > 3000) return;
+      setSelection({ versionId: headVersionId!, elementId, text });
       setSelecting(false);
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
-  }, [project, viewingHistory]);
+  }, [preview, headVersionId, viewingHistory]);
 
   function toggleSelection() {
-    if (!project || viewingHistory) return;
+    if (!preview || viewingHistory) return;
     const enabled = !selecting;
     setSelecting(enabled);
     previewFrame.current?.contentWindow?.postMessage(
-      {
-        type: "atoms:selection-mode",
-        sessionId: new URL(project.previewUrl).pathname.split("/")[4],
-        enabled,
-      },
+      { type: "atoms:selection-mode", sessionId: preview.session, enabled },
       "*",
     );
   }
 
   useEffect(() => {
-    if (!activeRun) return;
-    const runId = activeRun.id;
-    const source = new EventSource(`/api/runs/${runId}/events`);
-    source.onopen = () => setReconnectingRunId(null);
-    source.onerror = () => {
-      setReconnectingRunId(runId);
-      void loadRuns().then((recent) => {
-        if (recent.some((run) => run.id === runId && run.status === "succeeded")) {
-          return loadProject();
-        }
-      }).catch(() => {});
-    };
-    function onEvent(raw: Event) {
-      const event = raw as MessageEvent<string>;
-      const seq = Number(event.lastEventId);
-      const { stage, message, plan, progress } = JSON.parse(event.data) as RunEvent["payload"];
-      setLiveTrace((previous) => {
-        const events = previous?.runId === runId ? previous.events : [];
-        return events.some((item) => item.seq === seq)
-          ? previous
-          : { runId, events: [...events, { seq, type: event.type, payload: { stage, message, plan, progress } }] };
-      });
-      if (event.type === "version_committed" || event.type === "failed") {
-        source.close();
-        Promise.all([loadProject(), loadRuns()]).catch((reason: Error) =>
-          setError(reason.message),
-        );
-      }
-    }
-    for (const type of productProgressEvents) {
-      source.addEventListener(type, onEvent);
-    }
-    return () => source.close();
-  }, [activeRun?.id, loadProject, loadRuns]);
-
-  useEffect(() => {
     const history = runHistory.current;
     if (history && followingProgress.current) history.scrollTop = history.scrollHeight;
-  }, [chatVisible, runs, liveTrace]);
+  }, [chatVisible, runs]);
 
   async function submitRequest(event: React.FormEvent) {
     event.preventDefault();
-    if (!project || viewingHistory) return;
+    if (!project || viewingHistory || busy || activeRun) return;
     if (dirty || draftRevision) {
       setError("请先应用或丢弃手工草稿。");
       return;
@@ -266,23 +221,16 @@ export function Studio({ projectId }: { projectId?: string }) {
     setBusy(true);
     setError("");
     try {
-      await fetch(`/api/projects/${project.id}/runs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          kind: "generate",
-          requestId: crypto.randomUUID(),
-          baseVersionId: project.headVersionId,
-          request,
-          ...(selection ? { selection } : {}),
-          ...(codeReference ? { codeReference } : {}),
-        }),
-      }).then(readResponse<{ runId: string }>);
+      await createRun(project.id, {
+        kind: "generate", requestId: newId(), baseVersionId: project.headVersionId, request,
+        ...(selection ? { selection } : {}),
+        ...(codeReference ? { codeReference } : {}),
+      });
       setRequest("");
       setCodeReference(null);
-      await loadRuns();
+      void resumeRun(project.id).catch(handleError);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "提交失败。");
+      handleError(reason);
     } finally {
       setBusy(false);
     }
@@ -306,24 +254,9 @@ export function Studio({ projectId }: { projectId?: string }) {
 
   async function saveCurrentDraft(): Promise<number> {
     if (!project) throw new Error("项目尚未打开。");
-    const saved = await fetch(`/api/projects/${project.id}/draft`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        baseVersionId: project.headVersionId,
-        revision: draftRevision,
-        files: editFiles,
-      }),
-    }).then(readResponse<{ revision: number }>);
+    const saved = await saveDraft(project.id, project.headVersionId, draftRevision, editFiles);
     setDraftRevision(saved.revision);
-    setProject({
-      ...project,
-      draft: {
-        baseVersionId: project.headVersionId,
-        revision: saved.revision,
-        files: editFiles,
-      },
-    });
+    setProject({ ...project, draft: saved });
     setDraftNotice("草稿已保存");
     return saved.revision;
   }
@@ -336,18 +269,11 @@ export function Studio({ projectId }: { projectId?: string }) {
     try {
       const revision =
         dirty || !draftRevision ? await saveCurrentDraft() : draftRevision;
-      await fetch(`/api/projects/${project.id}/runs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          kind: "edit",
-          requestId: crypto.randomUUID(),
-          baseVersionId: project.headVersionId,
-          files: editFiles,
-          draftRevision: revision,
-        }),
-      }).then(readResponse<{ runId: string }>);
-      await loadRuns();
+      await createRun(project.id, {
+        kind: "edit", requestId: newId(), baseVersionId: project.headVersionId,
+        files: editFiles, draftRevision: revision,
+      });
+      void resumeRun(project.id).catch(handleError);
       setDraftNotice("正在验证，成功后更新预览");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "应用失败。");
@@ -362,11 +288,7 @@ export function Studio({ projectId }: { projectId?: string }) {
     setError("");
     try {
       if (draftRevision)
-        await fetch(`/api/projects/${project.id}/draft`, {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ revision: draftRevision }),
-        }).then(readResponse);
+        await discardDraft(project.id, project.headVersionId, draftRevision);
       setEditFiles(project.files);
       setDraftRevision(0);
       setProject({ ...project, draft: null });
@@ -384,12 +306,17 @@ export function Studio({ projectId }: { projectId?: string }) {
     setBusy(true);
     setError("");
     try {
-      const { projectId: createdId } = await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ request: name.trim() }),
-      }).then(readResponse<{ projectId: string }>);
-      router.push(`/projects/${createdId}`);
+      const selectedTemplate = templates.find(({ id }) => id === templateId);
+      if (!selectedTemplate) throw new Error("请选择一个可用模板。");
+      const input = name.trim();
+      if (!input) return;
+      const runner = runners.resolve(selectedTemplate.runner);
+      const build = await runner.build(selectedTemplate, selectedTemplate.files);
+      if (build.artifactId) await discardArtifact(build.artifactId);
+      if (build.diagnostics.length) throw new Error(build.diagnostics[0].message);
+      const createdId = await createProject(input, selectedTemplate);
+      void resumeRun(createdId).catch(handleError);
+      router.push(projectHref(createdId));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "创建失败，请重试。");
       setBusy(false);
@@ -409,21 +336,21 @@ export function Studio({ projectId }: { projectId?: string }) {
         />
       )}
       <aside className="sidebar">
-        <a className="brand" href="/">
+        <Link className="brand" href="/">
           <span className="brand-mark">a</span>atoms
           <span className="brand-suffix">studio</span>
-        </a>
+        </Link>
         <p className="nav-label">工作空间</p>
         <nav aria-label="最近项目">
           {projects.map((item) => (
             <div className="project-row" key={item.id}>
-              <a
+              <Link
                 className={projectId === item.id ? "project-link selected" : "project-link"}
-                href={`/projects/${item.id}`}
+                href={projectHref(item.id)}
               >
                 <span className="project-icon">◫</span>
                 <span>{item.name}</span>
-              </a>
+              </Link>
               <button
                 type="button"
                 className="project-delete-button project-delete-icon"
@@ -463,7 +390,7 @@ export function Studio({ projectId }: { projectId?: string }) {
                 </button>
               </>
             )}
-            <WorkspaceMenu isAdmin={isAdmin} />
+            <WorkspaceMenu />
           </div>
         </header>
         {error && (
@@ -477,23 +404,37 @@ export function Studio({ projectId }: { projectId?: string }) {
             <p className="eyebrow">A SPACE FOR YOUR NEXT IDEA</p>
             <h1>给想法，一个开始。</h1>
             <p className="welcome-copy">
-              描述你的需求，让 Agent 帮你完成开发与验证。
+              {modelEnabled ? "描述你的需求，让 Agent 帮你完成开发与验证。" : "免配置体验待办清单构建、预览与源码编辑。项目会保存在当前浏览器。"}
             </p>
             <form className="create-card" onSubmit={create}>
               <label htmlFor="project-request">你想构建什么？</label>
               <textarea
                 id="project-request"
-                placeholder="描述你想做的应用、页面或功能…"
+                placeholder={modelEnabled ? "描述你想做的应用、页面或功能…" : "例如，构建一个待办清单"}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 maxLength={12000}
                 required
               />
+              {!modelEnabled && templates.some(({ id }) => id === "react-vite") && (
+                <button type="button" className="subtle" onClick={() => {
+                  setName("构建一个待办清单");
+                  setTemplateId("react-vite");
+                }}>试用待办清单示例</button>
+              )}
+              {templates.length > 1 && (
+                <label>
+                  项目模板
+                  <select value={templateId} onChange={(event) => setTemplateId(event.target.value)}>
+                    {templates.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                  </select>
+                </label>
+              )}
               <div className="create-footer">
                 <span className="build-mode" role="status">
-                  {busy ? "正在初始化工作区并验证模板" : "Build · Agent 协作开发"}
+                  {busy ? "正在初始化工作区…" : modelEnabled ? "DeepSeek · Agent 协作开发" : "浏览器本地演示"}
                 </span>
-                <button className="primary" disabled={busy || !name.trim()}>
+                <button className="primary" disabled={busy || !name.trim() || !templateId}>
                   {busy ? "正在开始…" : "开始构建"} <span>↗</span>
                 </button>
               </div>
@@ -504,11 +445,11 @@ export function Studio({ projectId }: { projectId?: string }) {
                 <div className="recent-grid">
                   {projects.slice(0, 4).map((item) => (
                     <div className="recent-project" key={item.id}>
-                      <a href={`/projects/${item.id}`}>
+                      <Link href={projectHref(item.id)}>
                         <span>◫</span>
                         <strong>{item.name}</strong>
                         <span>打开项目 ↗</span>
-                      </a>
+                      </Link>
                       <button
                         type="button"
                         className="project-delete-button project-delete-icon"
@@ -536,7 +477,7 @@ export function Studio({ projectId }: { projectId?: string }) {
                   <div className="activity">
                     <span className="activity-check">✓</span>
                     <div>
-                      <strong>{project.templateName} 项目</strong>
+                      <strong>{project.template.name} 项目</strong>
                       <span className="saved-state"> · 已保存</span>
                     </div>
                   </div>
@@ -552,17 +493,10 @@ export function Studio({ projectId }: { projectId?: string }) {
                   {[...runs].reverse().map((run) => (
                     <article className="run-card" key={run.id}>
                       <p className="run-request">{run.request}</p>
-                      {run.id === activeRun?.id && (reconnectingRunId === run.id || liveTrace?.runId !== run.id) && (
-                        <p className="run-status" role="status">
-                          {reconnectingRunId === run.id
-                            ? "正在重新连接任务进度"
-                            : run.status === "queued" ? "正在等待开始" : "正在准备工作区"}
-                        </p>
-                      )}
+                      {run.status === "queued" && <p className="run-status" role="status">正在等待开始</p>}
                       <RunDetails
-                        runId={run.id}
                         active={run.id === activeRun?.id}
-                        liveEvents={liveTrace?.runId === run.id ? liveTrace.events : noRunEvents}
+                        events={run.events}
                       />
                       {run.status === "failed" && (
                         <p className="run-error">{describeRunFailure(run)}</p>
@@ -620,7 +554,7 @@ export function Studio({ projectId }: { projectId?: string }) {
                     id="request"
                     value={request}
                     onChange={(event) => setRequest(event.target.value)}
-                    placeholder="描述你的应用，或对当前版本提出修改…"
+                    placeholder={modelEnabled ? "描述你的应用，或对当前版本提出修改…" : "例如，把标题改为「本周计划」"}
                     maxLength={12000}
                     required
                   />
@@ -692,7 +626,7 @@ export function Studio({ projectId }: { projectId?: string }) {
                           selecting ? "select-element active" : "select-element"
                         }
                         onClick={toggleSelection}
-                        disabled={!!activeRun}
+                        disabled={!!activeRun || !preview}
                       >
                         ⌖ {selecting ? "取消点选" : "点选文本"}
                       </button>
@@ -700,11 +634,12 @@ export function Studio({ projectId }: { projectId?: string }) {
                     <button
                       className="subtle"
                       disabled={dirty || viewingHistory}
-                      onClick={() =>
-                        loadProject().catch((reason: Error) =>
-                          setError(reason.message),
-                        )
-                      }
+                      onClick={() => {
+                        try {
+                          loadProject();
+                          setPreviewRevision((revision) => revision + 1);
+                        } catch (reason) { handleError(reason); }
+                      }}
                     >
                       ↻ 刷新
                     </button>
@@ -716,7 +651,7 @@ export function Studio({ projectId }: { projectId?: string }) {
                   <label>
                     版本历史
                     <select
-                      value={pendingVersionId ?? historicalVersion?.id ?? project.headVersionId}
+                      value={historicalVersion?.id ?? project.headVersionId}
                       onChange={(event) => void openVersion(event.target.value)}
                     >
                       <option value={project.headVersionId}>当前版本</option>
@@ -729,7 +664,6 @@ export function Studio({ projectId }: { projectId?: string }) {
                       )}
                     </select>
                   </label>
-                  {pendingVersionId && <span role="status">正在打开版本…</span>}
                   {versionError && <span role="alert">{versionError}</span>}
                   {viewingHistory && (
                     <>
@@ -748,13 +682,18 @@ export function Studio({ projectId }: { projectId?: string }) {
                   </button>
                 </div>
               )}
-              {project && (
+              {tab === "preview" && project && !preview && (
+                <p className="editor-loading" role={previewError ? "alert" : "status"}>
+                  {previewError || "正在构建预览…"}
+                </p>
+              )}
+              {preview && preview.versionId === displayedVersionId && (
                 <iframe
                   style={{ display: tab === "preview" ? "block" : "none" }}
                   ref={previewFrame}
                   title="应用预览"
                   className="preview-frame"
-                  src={historicalVersion?.previewUrl ?? project.previewUrl}
+                  srcDoc={preview.html}
                   sandbox="allow-scripts allow-forms"
                   referrerPolicy="no-referrer"
                 />
@@ -811,14 +750,7 @@ export function Studio({ projectId }: { projectId?: string }) {
                     projectId={project.id}
                     files={editFiles}
                     baseFiles={project.files}
-                    writable={(path) =>
-                      isWritablePath(
-                        { writablePaths: project.writablePaths } as Parameters<
-                          typeof isWritablePath
-                        >[0],
-                        path,
-                      )
-                    }
+                    writable={(path) => isWritablePath(project.template, path)}
                     disabled={!!activeRun}
                     onReference={viewingHistory || busy || activeRun ? undefined : addCodeReference}
                     onChange={(path, content) =>

@@ -8,7 +8,7 @@ export default function ModelPage() {
         <div>
           <Link href="/">← 工作空间</Link>
           <h1>模型与令牌</h1>
-          <p>配置平台 Agent 使用的 DeepSeek 模型。</p>
+          <p>默认可体验本地演示。添加令牌后，浏览器会直接请求 DeepSeek 生成代码，令牌保存在当前标签页的会话中。</p>
         </div>
       </header>
       <ModelSettings />
